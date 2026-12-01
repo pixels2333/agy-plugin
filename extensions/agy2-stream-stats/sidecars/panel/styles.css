@@ -1862,3 +1862,80 @@ body {
   color: var(--text-muted);
   background: color-mix(in srgb, var(--border-subtle) 50%, transparent);
 }
+
+/* ==================== 最新单次采样测算 (5h / 7天) ==================== */
+
+.quota-latest-box {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.quota-latest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quota-latest-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.quota-latest-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 480px) {
+  .quota-latest-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quota-latest-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  background: var(--card-bg);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quota-latest-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.quota-latest-time {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.quota-latest-usd {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary-color);
+}
+
+.quota-latest-empty {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.quota-latest-sub {
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  line-height: 1.35;
+}

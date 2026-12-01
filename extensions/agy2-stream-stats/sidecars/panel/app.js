@@ -755,9 +755,18 @@ function renderQuotaEstimate(res) {
   const groupsHtml = groups
     .map((g) => {
       const windows = g.windows || [];
-      const win5hCur = windows[0]?.currentUsage || {};
+      const win5h = windows[0] || {};
+      const win5hCur = win5h.currentUsage || {};
+      const win5hEst = win5h.estimate || {};
       const totalCalls = win5hCur.calls ?? 0;
       const totalCostUsd = win5hCur.costUsd ?? 0;
+      const has5hGap =
+        win5hEst.usedApiUsd != null &&
+        (win5hEst.externalOrUntrackedUsd || 0) >= 0.1 &&
+        win5hEst.externalOrUntrackedUsd > totalCostUsd * 0.2;
+      const groupBadgeText = has5hGap
+        ? `5h推算 ${fmtUsd(win5hEst.usedApiUsd)} · 本机 ${fmtUsd(totalCostUsd)} / ${totalCalls}次`
+        : `5h已耗 ${fmtUsd(totalCostUsd)} / ${totalCalls}次`;
 
       const metersHtml = windows
         .map((w) => {
@@ -780,16 +789,27 @@ function renderQuotaEstimate(res) {
           const cur = w.currentUsage || {};
           let srcText = '待积累';
           let srcCls = 'quota-src-badge';
+          let srcTitle = '';
           if (est.source === '15m_intervals') {
             srcText = `15m采样×${est.intervalCount}`;
             srcCls = 'quota-src-badge precise';
+            if (est.totalIntervalCount && est.totalIntervalCount > est.intervalCount) {
+              srcTitle = `有效采样 ${est.intervalCount}/${est.totalIntervalCount} 段（已自动剔除他端消耗或延迟同步噪声区间）`;
+            }
           } else if (est.source === 'window_trajectories') {
             srcText = '轨迹初估';
           }
 
           const totalUsdStr = est.totalApiUsd != null ? fmtUsd(est.totalApiUsd) : '等待消费Δ';
+          const usedUsdStr = est.usedApiUsd != null ? fmtUsd(est.usedApiUsd) : '--';
           const remUsdStr = est.remainingApiUsd != null ? fmtUsd(est.remainingApiUsd) : '--';
           const curUsdStr = fmtUsd(cur.costUsd || 0);
+          const gapUsd = est.externalOrUntrackedUsd != null ? est.externalOrUntrackedUsd : 0;
+          const hasExternalGap = est.usedApiUsd != null && gapUsd >= 0.1 && gapUsd > (cur.costUsd || 0) * 0.2;
+          const localLabel = hasExternalGap
+            ? `本机 (${cur.sessionCount || 0}会话·${cur.calls || 0}次) · 他端/未计约 ${fmtUsd(gapUsd)}`
+            : `本机轨迹 (${cur.sessionCount || 0}会话 · ${cur.calls || 0}次)`;
+
           const curTotalTok = Number(cur.total) || 0;
           const curNonCacheTok = Number(cur.nonCache) || 0;
           const curCacheTok = Math.max(0, curTotalTok - curNonCacheTok);
@@ -812,26 +832,71 @@ function renderQuotaEstimate(res) {
               </div>
               <div class="quota-cap-box">
                 <div class="quota-cap-row">
-                  <span class="quota-cap-k">测算${escapeHtml(w.shortLabel)}API总额 <span class="${srcCls}">${srcText}</span></span>
+                  <span class="quota-cap-k">测算${escapeHtml(w.shortLabel)}API总额 <span class="${srcCls}"${srcTitle ? ` title="${escapeHtml(srcTitle)}"` : ''}>${srcText}</span></span>
                   <span class="quota-cap-usd">${escapeHtml(totalUsdStr)}</span>
                 </div>
                 <div class="quota-cap-row">
-                  <span class="quota-cap-k">本窗消费 ${escapeHtml(curUsdStr)} · 推算余量</span>
+                  <span class="quota-cap-k">推算已用 ${escapeHtml(usedUsdStr)} · 推算余量</span>
                   <span class="quota-cap-v">${escapeHtml(remUsdStr)}</span>
                 </div>
                 <div class="quota-cap-row">
-                  <span class="quota-cap-k">本窗 (${cur.sessionCount || 0}会话 · ${cur.calls || 0}次)</span>
-                  <span class="quota-cap-v">总 ${fmtNum(curTotalTok)}</span>
+                  <span class="quota-cap-k">${escapeHtml(localLabel)}</span>
+                  <span class="quota-cap-v">${escapeHtml(curUsdStr)}</span>
                 </div>
                 <div class="quota-cap-row">
-                  <span class="quota-cap-k">非缓存 ${fmtNum(curNonCacheTok)} · 缓存读取</span>
-                  <span class="quota-cap-v">${fmtNum(curCacheTok)}</span>
+                  <span class="quota-cap-k">本机Token 非缓 ${fmtNum(curNonCacheTok)} · 缓读 ${fmtNum(curCacheTok)}</span>
+                  <span class="quota-cap-v">总 ${fmtNum(curTotalTok)}</span>
                 </div>
               </div>
             </div>
           `;
         })
         .join('');
+
+      const latestCardsHtml = windows
+        .map((w) => {
+          const dotColor = colorMap[w.window] || '#34d399';
+          const ls = w.estimate?.latestSample;
+          if (!ls) {
+            return `
+              <div class="quota-latest-card">
+                <div class="quota-latest-card-head">
+                  <span class="qc-leg-item"><span class="qc-leg-dot" style="background:${dotColor}"></span>${escapeHtml(w.shortLabel)}</span>
+                  <span class="quota-latest-empty">暂无 Δ 采样</span>
+                </div>
+              </div>
+            `;
+          }
+          const spanStr = `${fmtClockHm(ls.fromAt)}→${fmtClockHm(ls.toAt)}`;
+          const dPctStr = ls.deltaUsedPct >= 1 ? ls.deltaUsedPct.toFixed(2) : ls.deltaUsedPct.toFixed(3);
+          return `
+            <div class="quota-latest-card" title="仅使用最近 1 段采样 (${spanStr}): 本机消耗 ${fmtUsd(ls.deltaCostUsd)} / 掉额度 ${ls.deltaUsedPct}%">
+              <div class="quota-latest-card-head">
+                <span class="qc-leg-item"><span class="qc-leg-dot" style="background:${dotColor}"></span>${escapeHtml(w.shortLabel)} <span class="quota-latest-time">${escapeHtml(spanStr)}</span></span>
+                <span class="quota-latest-usd">${escapeHtml(fmtUsd(ls.totalApiUsd))}</span>
+              </div>
+              <div class="quota-latest-sub">
+                <span>本段 -${dPctStr}% · 耗 ${escapeHtml(fmtUsd(ls.deltaCostUsd))} (${ls.deltaCalls}次)</span>
+              </div>
+              <div class="quota-latest-sub">
+                <span>推算已用 ${escapeHtml(fmtUsd(ls.usedApiUsd))} · 余量 ${escapeHtml(fmtUsd(ls.remainingApiUsd))}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      const latestBoxHtml = windows.length
+        ? `
+          <div class="quota-latest-box">
+            <div class="quota-latest-head">
+              <span class="quota-latest-title">最新单次采样测算 (5h / 7天)</span>
+              <span class="quota-src-badge">仅最近 1 段 Δ</span>
+            </div>
+            <div class="quota-latest-grid">${latestCardsHtml}</div>
+          </div>
+        `
+        : '';
 
       const plot = buildQuotaCurveSvg(windows, quotaPlotRange, now);
       const etaBanner = getEtaBanner(windows, now);
@@ -847,9 +912,10 @@ function renderQuotaEstimate(res) {
         <div class="quota-win-group">
           <div class="quota-win-group-head">
             <span class="quota-win-group-title"><span class="quota-win-dot"></span>${escapeHtml(g.displayName)}</span>
-            <span class="tag-badge">5h已耗 ${escapeHtml(fmtUsd(totalCostUsd))} / ${totalCalls}次</span>
+            <span class="tag-badge">${escapeHtml(groupBadgeText)}</span>
           </div>
           <div class="quota-win-grid">${metersHtml}</div>
+          ${latestBoxHtml}
           <div class="quota-curve">
             <div class="quota-curve-head">
               <span class="quota-curve-title">剩余额度走势</span>

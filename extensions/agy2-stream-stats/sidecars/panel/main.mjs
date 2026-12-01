@@ -464,6 +464,7 @@ function getStatsDb() {
     CREATE TABLE IF NOT EXISTS usage_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       conv_id TEXT NOT NULL,
+      req_key TEXT,
       ts INTEGER NOT NULL,
       model_id TEXT,
       response_model TEXT,
@@ -496,9 +497,31 @@ function getStatsDb() {
     CREATE INDEX IF NOT EXISTS idx_audit_events_ts ON audit_events(ts);
     CREATE INDEX IF NOT EXISTS idx_audit_events_stage_ts ON audit_events(stage, ts);
   `);
+  ensureUsageEventsDedupSchema(db);
   statsDb = db;
   migrateLegacyJsonToDb(db);
   return db;
+}
+
+function ensureUsageEventsDedupSchema(db) {
+  const cols = db.prepare('PRAGMA table_info(usage_events)').all();
+  const hasReqKey = cols.some((c) => c.name === 'req_key');
+  if (!hasReqKey) {
+    db.exec('ALTER TABLE usage_events ADD COLUMN req_key TEXT');
+  }
+  // 清理历史可能残留的完全重复请求行（保留每组最小 id）
+  db.exec(`
+    DELETE FROM usage_events
+    WHERE id NOT IN (
+      SELECT MIN(id)
+      FROM usage_events
+      GROUP BY conv_id, ts, COALESCE(model_id, ''), COALESCE(response_model, ''), in_tok, cache_tok, out_tok
+    );
+    UPDATE usage_events
+    SET req_key = 'legacy:' || id
+    WHERE req_key IS NULL OR req_key = '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_events_conv_req ON usage_events(conv_id, req_key);
+  `);
 }
 
 function migrateLegacyJsonToDb(db) {
@@ -527,15 +550,20 @@ function migrateLegacyJsonToDb(db) {
         'INSERT OR REPLACE INTO conv_cache(conv_id, sig, max_ts, archived, updated_at) VALUES (?, ?, ?, ?, ?)'
       );
       const insEv = db.prepare(
-        'INSERT INTO usage_events(conv_id, ts, model_id, response_model, in_tok, cache_tok, out_tok) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        `INSERT INTO usage_events(conv_id, req_key, ts, model_id, response_model, in_tok, cache_tok, out_tok)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conv_id, req_key) DO NOTHING`
       );
       db.exec('BEGIN');
       try {
         for (const [cid, entry] of Object.entries(entries)) {
           insConv.run(cid, entry?.sig || '', Number(entry?.maxTs) || 0, entry?.archived ? 1 : 0, now);
-          for (const ev of entry?.rawEvents || []) {
+          const rawEvents = entry?.rawEvents || [];
+          for (let idx = 0; idx < rawEvents.length; idx++) {
+            const ev = rawEvents[idx];
             insEv.run(
               cid,
+              `legacy-json:${idx}`,
               Number(ev.ts) || 0,
               ev.modelId || '',
               ev.responseModel || '',
@@ -731,10 +759,13 @@ function getConvDiskSignature(id, summaryInfo) {
   return parts.join('|');
 }
 
+let collectInFlight = null;
+
 async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
-  const events = [];
-  let totalConversations = 0;
-  try {
+  if (collectInFlight) {
+    await collectInFlight.catch(() => {});
+  }
+  const syncTask = (async () => {
     const db = getStatsDb();
     const all = await callRpc('GetAllCascadeTrajectories', {});
     const summaries = all?.trajectorySummaries || {};
@@ -768,7 +799,15 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
       );
       const delEv = db.prepare('DELETE FROM usage_events WHERE conv_id = ?');
       const insEv = db.prepare(
-        'INSERT INTO usage_events(conv_id, ts, model_id, response_model, in_tok, cache_tok, out_tok) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        `INSERT INTO usage_events(conv_id, req_key, ts, model_id, response_model, in_tok, cache_tok, out_tok)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conv_id, req_key) DO UPDATE SET
+           ts = excluded.ts,
+           model_id = excluded.model_id,
+           response_model = excluded.response_model,
+           in_tok = excluded.in_tok,
+           cache_tok = excluded.cache_tok,
+           out_tok = excluded.out_tok`
       );
       const countEv = db.prepare('SELECT COUNT(*) AS c FROM usage_events WHERE conv_id = ?');
 
@@ -798,7 +837,8 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
             const fallbackTs = parseIsoMs(traj.metadata?.createdAt);
             let maxTs = 0;
             delEv.run(id);
-            for (const gen of gens) {
+            for (let genIdx = 0; genIdx < gens.length; genIdx++) {
+              const gen = gens[genIdx];
               const cm = gen.chatModel || {};
               const u = cm.usage;
               if (!u) continue;
@@ -807,8 +847,10 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
               const ts = parseIsoMs(st?.metadata?.createdAt) ?? fallbackTs;
               if (ts == null) continue;
               if (ts > maxTs) maxTs = ts;
+              const reqKey = `gen:${genIdx}:${stepIdx}`;
               insEv.run(
                 id,
+                reqKey,
                 ts,
                 cm.model || u.model || cm.responseModel || '',
                 cm.responseModel || '',
@@ -826,6 +868,14 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
         }
       }
     }
+    return db;
+  })();
+
+  collectInFlight = syncTask;
+  const events = [];
+  let totalConversations = 0;
+  try {
+    const db = await syncTask;
 
     totalConversations = db.prepare('SELECT COUNT(*) AS c FROM conv_cache').get()?.c || 0;
     const rows = db
@@ -861,6 +911,8 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
     }
   } catch (err) {
     console.error('[sidecar] Error collecting window usage events:', err.message);
+  } finally {
+    if (collectInFlight === syncTask) collectInFlight = null;
   }
   events.totalConversations = totalConversations;
   return events;
@@ -931,28 +983,36 @@ function appendQuotaPoint(bucketHist, pt) {
   const intervals = bucketHist.intervals || (bucketHist.intervals = []);
   const prev = pts[pts.length - 1];
 
-  // 记录 15 分钟级别有效消耗区间，用于跨周期测算 API 窗口总额 ($)
-  if (prev && !isNewQuotaCycle(prev, pt)) {
-    const deltaLeft = prev.left - pt.left;
-    const deltaNonCache = pt.winNonCache - (prev.winNonCache ?? 0);
-    const deltaTotal = pt.winTotal - (prev.winTotal ?? 0);
-    const deltaCalls = pt.winCalls - (prev.winCalls ?? 0);
-    const hasCostDelta = prev.winCostUsd != null && pt.winCostUsd != null;
-    const deltaCostUsd = hasCostDelta ? pt.winCostUsd - prev.winCostUsd : 0;
+  // 使用 intervalAnchor 记录上一次触发区间或余量变化前的基准点，
+  // 防止服务端余量延迟刷新时中间轮次消费 (winCostUsd) 在下一次刷新时被漏算。
+  let anchor = bucketHist.intervalAnchor || prev;
+  if (!anchor || isNewQuotaCycle(anchor, pt) || pt.left > anchor.left + 0.005) {
+    bucketHist.intervalAnchor = pt;
+  } else {
+    const deltaLeft = anchor.left - pt.left;
+    const deltaNonCache = pt.winNonCache - (anchor.winNonCache ?? 0);
+    const deltaTotal = pt.winTotal - (anchor.winTotal ?? 0);
+    const deltaCalls = pt.winCalls - (anchor.winCalls ?? 0);
+    const hasCostDelta = anchor.winCostUsd != null && pt.winCostUsd != null;
+    const deltaCostUsd = hasCostDelta ? pt.winCostUsd - anchor.winCostUsd : 0;
 
-    if (deltaLeft > 0.005 && (deltaNonCache > 0 || deltaCostUsd > 0) && pt.at > prev.at) {
-      intervals.push({
-        fromAt: prev.at,
-        toAt: pt.at,
-        deltaUsedPct: Number(deltaLeft.toFixed(5)),
-        deltaCostUsd: hasCostDelta ? Number(Math.max(0, deltaCostUsd).toFixed(6)) : null,
-        deltaNonCache,
-        deltaTotal: Math.max(deltaNonCache, deltaTotal),
-        deltaCalls: Math.max(1, deltaCalls),
-      });
-      if (intervals.length > HIST_MAX_INTERVALS) {
-        intervals.splice(0, intervals.length - HIST_MAX_INTERVALS);
+    if (deltaLeft > 0.005 && pt.at > anchor.at) {
+      if (deltaNonCache > 0 || deltaCostUsd > 0) {
+        intervals.push({
+          fromAt: anchor.at,
+          toAt: pt.at,
+          deltaUsedPct: Number(deltaLeft.toFixed(5)),
+          deltaCostUsd: hasCostDelta ? Number(Math.max(0, deltaCostUsd).toFixed(6)) : null,
+          deltaNonCache,
+          deltaTotal: Math.max(deltaNonCache, deltaTotal),
+          deltaCalls: Math.max(1, deltaCalls),
+        });
+        if (intervals.length > HIST_MAX_INTERVALS) {
+          intervals.splice(0, intervals.length - HIST_MAX_INTERVALS);
+        }
       }
+      // 无论本段是本地消费还是外部/他端消耗导致的余量下降，都推进基准点避免污染下一区间
+      bucketHist.intervalAnchor = pt;
     }
   }
 
@@ -985,13 +1045,13 @@ function pruneBucketHistory(bucketHist, now) {
 }
 
 let samplingPromise = null;
+let lastKnownAccountEmail = '';
 
 async function sampleQuotaWindows({ force = false, summaryData = null, accountEmail = '' } = {}) {
   if (samplingPromise) return samplingPromise;
   samplingPromise = (async () => {
     const now = Date.now();
     const hist = loadQuotaHistory();
-    const elapsedSinceLast = now - (hist.lastSampledAt || 0);
 
     const summary = summaryData || (await callRpc('RetrieveUserQuotaSummary', {}).catch(() => null));
     const groups = summary?.response?.groups || [];
@@ -999,18 +1059,30 @@ async function sampleQuotaWindows({ force = false, summaryData = null, accountEm
       return { hist, summary, sampled: false };
     }
 
-    let email = accountEmail;
+    let email = (accountEmail || lastKnownAccountEmail || '').trim();
+    if (!email) {
+      try {
+        const usRaw = await callRpc('GetUserStatus', { metadata: {} });
+        const usEmail = (usRaw?.userStatus?.email || '').trim();
+        if (usEmail) email = usEmail;
+      } catch {}
+    }
     if (!email) {
       const acctKeys = Object.keys(hist.accounts || {});
-      email = acctKeys[0] || 'default';
+      email = acctKeys.find((k) => k !== 'default') || acctKeys[0] || 'default';
+    } else {
+      lastKnownAccountEmail = email;
     }
+
     const acctKey = email.toLowerCase();
     if (!hist.accounts[acctKey]) hist.accounts[acctKey] = { buckets: {} };
-    const bucketsHist = hist.accounts[acctKey].buckets;
+    const acctData = hist.accounts[acctKey];
+    const bucketsHist = acctData.buckets || (acctData.buckets = {});
+    const elapsedSinceLast = now - (acctData.lastSampledAt || 0);
 
     // 判断是否到达 15 分钟采样周期，或是否首次采样 / 升级结构 / 余量发生明显变化 / 周期重置
     let shouldRecord =
-      force || hist.version !== 3 || !hist.lastSampledAt || elapsedSinceLast >= SAMPLE_INTERVAL_MS;
+      force || hist.version !== 3 || !acctData.lastSampledAt || elapsedSinceLast >= SAMPLE_INTERVAL_MS;
     if (!shouldRecord) {
       for (const g of groups) {
         for (const b of g.buckets || []) {
@@ -1073,6 +1145,7 @@ async function sampleQuotaWindows({ force = false, summaryData = null, accountEm
         }
       }
       hist.version = 3;
+      acctData.lastSampledAt = now;
       hist.lastSampledAt = now;
       hist.sampleIntervalMs = SAMPLE_INTERVAL_MS;
       saveQuotaHistory(hist);
@@ -1086,6 +1159,68 @@ async function sampleQuotaWindows({ force = false, summaryData = null, accountEm
   } finally {
     samplingPromise = null;
   }
+}
+
+function selectCleanCostIntervals(intervals) {
+  const valid = (intervals || [])
+    .filter((iv) => iv.deltaCostUsd != null && iv.deltaCostUsd > 0 && iv.deltaUsedPct > 0.005)
+    .map((iv) => ({ iv, ratio: iv.deltaCostUsd / (iv.deltaUsedPct / 100) }))
+    .filter((x) => Number.isFinite(x.ratio) && x.ratio > 0);
+
+  if (valid.length === 0) return { inliers: [], validCount: 0, estApiUsd: null };
+  if (valid.length < 4) {
+    const sumPct = valid.reduce((s, x) => s + x.iv.deltaUsedPct, 0);
+    const sumCost = valid.reduce((s, x) => s + x.iv.deltaCostUsd, 0);
+    return {
+      inliers: valid.map((x) => x.iv),
+      validCount: valid.length,
+      estApiUsd: sumPct > 0 ? Number((sumCost / (sumPct / 100)).toFixed(2)) : null,
+    };
+  }
+
+  // 1D 密度主簇聚类：先找 ±10% 邻域内采样段数最多的基准单价，剔除他端消耗/同步延迟造成的离群段
+  const pickBand = (tol) => {
+    let bestCenter = valid[0].ratio;
+    let bestCount = -1;
+    let bestCost = -1;
+    for (const cand of valid) {
+      const lo = cand.ratio * (1 - tol);
+      const hi = cand.ratio * (1 + tol);
+      let cnt = 0;
+      let cost = 0;
+      for (const item of valid) {
+        if (item.ratio >= lo && item.ratio <= hi) {
+          cnt += 1;
+          cost += item.iv.deltaCostUsd;
+        }
+      }
+      if (cnt > bestCount || (cnt === bestCount && cost > bestCost)) {
+        bestCount = cnt;
+        bestCost = cost;
+        bestCenter = cand.ratio;
+      }
+    }
+    const lo = bestCenter * (1 - tol);
+    const hi = bestCenter * (1 + tol);
+    return valid.filter((x) => x.ratio >= lo && x.ratio <= hi);
+  };
+
+  let cluster = pickBand(0.10);
+  if (cluster.length < 3) cluster = pickBand(0.20);
+  if (cluster.length < 2) cluster = valid;
+
+  const sortedRatios = cluster.map((x) => x.ratio).sort((a, b) => a - b);
+  const mid = Math.floor(sortedRatios.length / 2);
+  const medRatio =
+    sortedRatios.length % 2 === 1
+      ? sortedRatios[mid]
+      : (sortedRatios[mid - 1] + sortedRatios[mid]) / 2;
+
+  return {
+    inliers: cluster.map((x) => x.iv),
+    validCount: valid.length,
+    estApiUsd: Number(medRatio.toFixed(2)),
+  };
 }
 
 function computeWindowAnalytics(group, bucket, bHist, events, now) {
@@ -1154,47 +1289,39 @@ function computeWindowAnalytics(group, bucket, bHist, events, now) {
     }
   }
 
-  // 当前窗口实际观测消耗
+  // 当前窗口实际观测消耗（本机轨迹）
   const currentUsage = summarizeWindowUsage(events || [], poolKey, start, now);
 
   // 5h & 1week API 窗口总额度测算 ($ USD，按无优惠标准 API 单价计算)
-  // 优先使用 15 分钟采样区间累积 (ΣΔcostUsd / ΣΔusedFrac)，不足时回退至当前窗口轨迹总消费推算
+  // 优先基于清洗后的 15 分钟采样区间中位数稳健估算，避免他端消耗/同步延迟污染总额；不足时回退至当前窗口轨迹
   const intervals = Array.isArray(bHist?.intervals) ? bHist.intervals : [];
-  let sumUsedPctCost = 0;
-  let sumCostUsd = 0;
-  let costIntervalCount = 0;
-  let sumUsedPctTok = 0;
-  let sumNonCache = 0;
-  let sumTotal = 0;
-  let sumCalls = 0;
-  for (const iv of intervals) {
-    sumUsedPctTok += iv.deltaUsedPct;
-    sumNonCache += iv.deltaNonCache;
-    sumTotal += iv.deltaTotal;
-    sumCalls += iv.deltaCalls;
-    if (iv.deltaCostUsd != null && iv.deltaCostUsd > 0) {
-      sumUsedPctCost += iv.deltaUsedPct;
-      sumCostUsd += iv.deltaCostUsd;
-      costIntervalCount += 1;
-    }
-  }
+  const { inliers, validCount, estApiUsd: robustApiUsd } = selectCleanCostIntervals(intervals);
 
   let estApiUsd = null;
   let estNonCache = null;
   let estTotal = null;
   let estCalls = null;
   let source = 'insufficient';
-  let usedIntervalCount = intervals.length;
+  let usedIntervalCount = 0;
 
-  if (costIntervalCount >= 1 && sumUsedPctCost >= 0.01 && sumCostUsd > 0) {
-    const fracCost = sumUsedPctCost / 100;
-    estApiUsd = Number((sumCostUsd / fracCost).toFixed(2));
-    const fracTok = sumUsedPctTok / 100;
-    estNonCache = fracTok > 0 ? Math.round(sumNonCache / fracTok) : null;
-    estTotal = fracTok > 0 ? Math.round(sumTotal / fracTok) : null;
-    estCalls = fracTok > 0 ? Math.round(sumCalls / fracTok) : null;
+  if (robustApiUsd != null && inliers.length >= 1) {
+    let sumUsedPct = 0;
+    let sumNonCache = 0;
+    let sumTotal = 0;
+    let sumCalls = 0;
+    for (const iv of inliers) {
+      sumUsedPct += iv.deltaUsedPct;
+      sumNonCache += iv.deltaNonCache;
+      sumTotal += iv.deltaTotal;
+      sumCalls += iv.deltaCalls;
+    }
+    const frac = sumUsedPct / 100;
+    estApiUsd = robustApiUsd;
+    estNonCache = frac > 0 ? Math.round(sumNonCache / frac) : null;
+    estTotal = frac > 0 ? Math.round(sumTotal / frac) : null;
+    estCalls = frac > 0 ? Math.round(sumCalls / frac) : null;
     source = '15m_intervals';
-    usedIntervalCount = costIntervalCount;
+    usedIntervalCount = inliers.length;
   } else if (usedRaw >= 0.05 && currentUsage.costUsd > 0) {
     const frac = usedRaw / 100;
     estApiUsd = Number((currentUsage.costUsd / frac).toFixed(2));
@@ -1204,9 +1331,33 @@ function computeWindowAnalytics(group, bucket, bHist, events, now) {
     source = 'window_trajectories';
   }
 
+  const usedApiUsd = estApiUsd != null ? Number((estApiUsd * (usedRaw / 100)).toFixed(2)) : null;
   const remainingApiUsd = estApiUsd != null ? Number((estApiUsd * (leftRaw / 100)).toFixed(2)) : null;
+  const externalOrUntrackedUsd =
+    usedApiUsd != null ? Number(Math.max(0, usedApiUsd - (currentUsage.costUsd || 0)).toFixed(2)) : null;
   const remainingNonCache = estNonCache != null ? Math.round(estNonCache * (leftRaw / 100)) : null;
   const remainingCalls = estCalls != null ? Math.round(estCalls * (leftRaw / 100)) : null;
+
+  // 仅基于最近 1 段有效采样 Δ 的瞬时总额测算（完全不受历史采样与跨天噪声影响）
+  let latestSample = null;
+  for (let idx = intervals.length - 1; idx >= 0; idx--) {
+    const iv = intervals[idx];
+    if (iv && iv.deltaCostUsd != null && iv.deltaCostUsd > 0 && iv.deltaUsedPct > 0.005) {
+      const lTotal = Number((iv.deltaCostUsd / (iv.deltaUsedPct / 100)).toFixed(2));
+      latestSample = {
+        fromAt: iv.fromAt,
+        toAt: iv.toAt,
+        deltaUsedPct: iv.deltaUsedPct,
+        deltaCostUsd: iv.deltaCostUsd,
+        deltaCalls: iv.deltaCalls || 0,
+        deltaNonCache: iv.deltaNonCache || 0,
+        totalApiUsd: lTotal,
+        usedApiUsd: Number((lTotal * (usedRaw / 100)).toFixed(2)),
+        remainingApiUsd: Number((lTotal * (leftRaw / 100)).toFixed(2)),
+      };
+      break;
+    }
+  }
 
   return {
     bucketId: bucket.bucketId,
@@ -1224,9 +1375,13 @@ function computeWindowAnalytics(group, bucket, bHist, events, now) {
     estimate: {
       source,
       intervalCount: usedIntervalCount,
+      totalIntervalCount: validCount,
       pointCount: cyclePoints.length,
       totalApiUsd: estApiUsd,
+      usedApiUsd,
       remainingApiUsd,
+      externalOrUntrackedUsd,
+      latestSample,
       totalNonCacheTokens: estNonCache,
       totalAllTokens: estTotal,
       totalCalls: estCalls,
@@ -1259,8 +1414,10 @@ async function buildQuotaPayload({ forceSample = false } = {}) {
   });
   const now = Date.now();
   const hist = sampleResult.hist || loadQuotaHistory();
-  const acctKey = (us.email || Object.keys(hist.accounts || {})[0] || 'default').toLowerCase();
-  const bucketsHist = hist.accounts?.[acctKey]?.buckets || {};
+  const acctKey = (us.email || sampleResult.accountKey || Object.keys(hist.accounts || {}).find((k) => k !== 'default') || 'default').toLowerCase();
+  const acctData = hist.accounts?.[acctKey] || {};
+  const bucketsHist = acctData.buckets || {};
+  const lastSampledAt = acctData.lastSampledAt || hist.lastSampledAt || null;
   const events =
     sampleResult.events ||
     (await collectWindowUsageEvents(now - 8 * 24 * 3600 * 1000, cachedModelMap));
@@ -1348,8 +1505,8 @@ async function buildQuotaPayload({ forceSample = false } = {}) {
       pricingBasis: 'standard_no_discount',
       totalSessionsScanned: events.totalConversations || 0,
       sampleIntervalMin: Math.round(SAMPLE_INTERVAL_MS / 60000),
-      lastSampledAt: hist.lastSampledAt || null,
-      nextSampleAt: hist.lastSampledAt ? hist.lastSampledAt + SAMPLE_INTERVAL_MS : null,
+      lastSampledAt,
+      nextSampleAt: lastSampledAt ? lastSampledAt + SAMPLE_INTERVAL_MS : null,
       pricingSchedule: Object.values(STANDARD_MODEL_PRICING),
       groups: windowGroups,
     },
