@@ -1737,3 +1737,128 @@ body {
 .stream-tr:hover {
   background: color-mix(in srgb, var(--primary-color) 10%, transparent);
 }
+
+/* ==================== Sonar Background Audit Monitor ==================== */
+
+.audit-monitor-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.audit-val-unit {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.audit-tile-sub {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.audit-tile-danger {
+  border-color: color-mix(in srgb, var(--status-err) 55%, var(--border-subtle)) !important;
+  background: color-mix(in srgb, var(--status-err) 8%, var(--surface-recessed)) !important;
+}
+
+.audit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.audit-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.audit-daily-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.audit-daily-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.audit-daily-date {
+  color: var(--text-primary);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.audit-daily-mid {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-daily-val {
+  color: var(--primary-color);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.audit-stream-wrap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.stream-thead-audit,
+.stream-tr-audit {
+  grid-template-columns: 40px 1fr 48px 52px 48px;
+}
+
+.audit-pill {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 3px;
+  margin-right: 3px;
+  vertical-align: 0.5px;
+}
+
+.audit-pill.ok {
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--border-color) 45%, transparent);
+}
+
+.audit-pill.danger {
+  color: var(--status-err);
+  background: color-mix(in srgb, var(--status-err) 16%, transparent);
+}
+
+.audit-pill.warn {
+  color: var(--status-warn);
+  background: color-mix(in srgb, var(--status-warn) 18%, transparent);
+}
+
+.audit-pill.muted {
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--border-subtle) 50%, transparent);
+}

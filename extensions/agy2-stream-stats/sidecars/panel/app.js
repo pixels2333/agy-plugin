@@ -15,6 +15,8 @@ let chartRangeDays = 14;
 let quotaShowLeft = false;
 let quotaPlotRange = 'cycle'; // 'cycle' | '2d'
 let lastQuotaData = null;
+let auditRange = '48h'; // '24h' | '48h' | '7d' | 'all'
+let lastAuditData = null;
 
 // ---------------------------------------------------------------------------
 // Helpers & API Caller
@@ -788,6 +790,9 @@ function renderQuotaEstimate(res) {
           const totalUsdStr = est.totalApiUsd != null ? fmtUsd(est.totalApiUsd) : '等待消费Δ';
           const remUsdStr = est.remainingApiUsd != null ? fmtUsd(est.remainingApiUsd) : '--';
           const curUsdStr = fmtUsd(cur.costUsd || 0);
+          const curTotalTok = Number(cur.total) || 0;
+          const curNonCacheTok = Number(cur.nonCache) || 0;
+          const curCacheTok = Math.max(0, curTotalTok - curNonCacheTok);
           const breakdownTitle = (cur.byModel || [])
             .map((m) => `${m.name}: ${fmtUsd(m.costUsd)} (${m.calls}次)`)
             .join(' | ');
@@ -816,7 +821,11 @@ function renderQuotaEstimate(res) {
                 </div>
                 <div class="quota-cap-row">
                   <span class="quota-cap-k">本窗 (${cur.sessionCount || 0}会话 · ${cur.calls || 0}次)</span>
-                  <span class="quota-cap-v">${fmtNum(cur.nonCache || 0)} tok</span>
+                  <span class="quota-cap-v">总 ${fmtNum(curTotalTok)}</span>
+                </div>
+                <div class="quota-cap-row">
+                  <span class="quota-cap-k">非缓存 ${fmtNum(curNonCacheTok)} · 缓存读取</span>
+                  <span class="quota-cap-v">${fmtNum(curCacheTok)}</span>
                 </div>
               </div>
             </div>
@@ -994,6 +1003,255 @@ async function triggerQuotaSampleNow() {
     if (btn) {
       btn.disabled = false;
       btn.textContent = '立即采样';
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Render Tab 2.5: 后台安全审计监控 (Sonar / language_server.log)
+// ---------------------------------------------------------------------------
+
+const AUDIT_RANGE_ORDER = ['24h', '48h', '7d', 'all'];
+const AUDIT_RANGE_LABELS = {
+  '24h': '近24h',
+  '48h': '近48h',
+  '7d': '近7天',
+  all: '全部',
+};
+
+function fmtAuditClock(ms) {
+  if (!ms || !Number.isFinite(ms)) return '--';
+  const d = new Date(ms);
+  return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function renderAuditStats(res) {
+  const body = $('audit-monitor-body');
+  const metaEl = $('audit-monitor-meta');
+  const rangeBtn = $('btn-audit-range');
+
+  if (rangeBtn) {
+    rangeBtn.textContent = AUDIT_RANGE_LABELS[auditRange] || auditRange;
+    rangeBtn.classList.toggle('active', auditRange !== 'all');
+  }
+
+  if (!res || !res.success) {
+    if (body) {
+      body.innerHTML = `<div class="empty-box">读取审计统计失败: ${escapeHtml(res?.error || '未知错误')}</div>`;
+    }
+    return;
+  }
+
+  lastAuditData = res;
+  const s = res.summary || {};
+  const ls = res.logStatus || {};
+
+  if (metaEl) {
+    const pidPart = ls.lsPid ? `PID ${ls.lsPid}` : 'LS 日志';
+    const verPart = ls.lsVersion ? ` v${ls.lsVersion}` : '';
+    const sincePart = ls.persistedSince ? `始于 ${fmtAuditClock(ls.persistedSince)}` : '待积累';
+    metaEl.textContent = `${pidPart}${verPart} · 已持久化 ${fmtNum(ls.totalStoredEvents || 0)} 条 (${sincePart}) · 每 ${ls.pollIntervalSec || 10}s 增量落库`;
+    if (ls.path) metaEl.title = `日志源: ${ls.path}`;
+  }
+
+  if (!body) return;
+
+  const s3Sub =
+    s.s3Calls > 0
+      ? `完成 ${s.s3Completed} · 命中 ${s.s3Triggered} (误报 ${s.s3FalsePositiveRatePct}%) · 约 ${fmtNum(s.s3EstInTokens)} tok / ${fmtUsd(s.s3EstCostUsd)}`
+      : '本时间窗暂无大模型复审';
+
+  const s2Sub =
+    s.s2Calls > 0
+      ? `升级 ${s.s2Triggered} 次 (${s.s2EscalationRatePct}%) · 轨迹 ${fmtNum(s.s2InputChars)} 字符 (~${fmtNum(s.s2EstInTokens)} tok)`
+      : '本时间窗暂无轻量初审';
+
+  const s1Sub =
+    s.s1Total > 0
+      ? `拦截 ${s.s1Blocked} / ${s.s1Total} 次 (${s.s1BlockRatePct}%)`
+      : '本时间窗暂无工具规则检查';
+
+  const errTotal = (s.s2Cancelled || 0) + (s.s3Cancelled || 0) + (s.s2Failed || 0) + (s.s3Failed || 0);
+  const has429 = (s.total429Count || 0) > 0;
+  const errTileCls = has429 ? 'metric-tile audit-tile-danger' : 'metric-tile';
+  const errSub = has429
+    ? `S2 429: ${s.s2RateLimited} · S3 429: ${s.s3RateLimited} · 取消/失败 ${errTotal}`
+    : errTotal > 0
+      ? `无 429 限流 · 取消 ${(s.s2Cancelled || 0) + (s.s3Cancelled || 0)} / 失败 ${(s.s2Failed || 0) + (s.s3Failed || 0)}`
+      : '无 429 限流升级风暴';
+
+  const reasons = res.s1Reasons || [];
+  const reasonsHtml = reasons.length
+    ? `
+      <div class="audit-section">
+        <div class="audit-section-head">
+          <span>Stage 1 拦截原因分布</span>
+          <span class="sub-meta-tag">共拦截 ${s.s1Blocked} 次</span>
+        </div>
+        <div class="ctx-bd-chips">
+          ${reasons.map((r) => `<span class="bd-chip">${escapeHtml(r.reason)} · ${r.count}</span>`).join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  const daily = res.daily || [];
+  const dailyHtml = daily.length
+    ? `
+      <div class="audit-section">
+        <div class="audit-section-head">
+          <span>按日持久化汇总</span>
+          <span class="sub-meta-tag">轨迹正文估算 (~3.8 字符/tok)</span>
+        </div>
+        <div class="audit-daily-list">
+          ${daily
+            .slice(0, 7)
+            .map(
+              (d) => `
+              <div class="audit-daily-row">
+                <span class="audit-daily-date">${escapeHtml(d.date.slice(5))}</span>
+                <span class="audit-daily-mid">S2 ${d.s2Calls}次 · S3 ${d.s3Completed}/${d.s3Calls}次${d.rateLimited > 0 ? ` · <strong class="quota-val-danger">429×${d.rateLimited}</strong>` : ''}</span>
+                <span class="audit-daily-val">~${fmtNum(d.s3EstInTokens)} tok · ${fmtUsd(d.s3CostUsd)}</span>
+              </div>
+            `,
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  const recent = res.recentStage3 || [];
+  const recentHtml = recent.length
+    ? `
+      <div class="audit-section">
+        <div class="audit-section-head">
+          <span>近期 Stage 3 复审 / 异常流水</span>
+          <span class="sub-meta-tag">最新 ${recent.length} 笔</span>
+        </div>
+        <div class="stream-table-wrap audit-stream-wrap">
+          <div class="stream-thead stream-thead-audit">
+            <span>时间</span>
+            <span>模型 / 状态</span>
+            <span style="text-align:right">字符</span>
+            <span style="text-align:right">估算Tok</span>
+            <span style="text-align:right">耗时</span>
+          </div>
+          <div class="stream-tbody">
+            ${recent
+              .map((ev) => {
+                const statusTag =
+                  ev.status === 'rate_limited'
+                    ? '<span class="audit-pill danger">429</span>'
+                    : ev.status === 'cancelled'
+                      ? '<span class="audit-pill muted">取消</span>'
+                      : ev.status === 'failed'
+                        ? '<span class="audit-pill warn">失败</span>'
+                        : ev.triggered
+                          ? '<span class="audit-pill danger">命中</span>'
+                          : '<span class="audit-pill ok">误报</span>';
+                const shortModel = (ev.model || ev.monitor || '')
+                  .replace('gemini-4-hydrogen-sonar', 'hydrogen-sonar')
+                  .replace('MODEL_TIER_FLASH_LITE', 'flash-lite');
+                const tip = `${fmtAuditClock(ev.ts)} | ${ev.monitor} (${ev.model}) | 状态: ${ev.status} | 输入 ${fmtNum(ev.inputChars)} 字符 (~${fmtNum(ev.estInTok)} tok) | 输出 ${ev.outputChars} 字符 | 约 ${fmtUsd(ev.estCostUsd)}${ev.reason ? ' | ' + ev.reason : ''}`;
+                return `
+                  <div class="stream-tr stream-tr-audit" title="${escapeHtml(tip)}">
+                    <span class="stream-col-idx">${escapeHtml(fmtClockHm(ev.ts))}</span>
+                    <span class="stream-col-model">${statusTag} ${escapeHtml(shortModel)}</span>
+                    <span class="stream-col-tok">${fmtNum(ev.inputChars)}</span>
+                    <span class="stream-col-ttft">${ev.status === 'ok' ? fmtNum(ev.estInTok) : '--'}</span>
+                    <span class="stream-col-tps">${fmtMs(ev.durationMs)}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `
+    : '';
+
+  body.innerHTML = `
+    <div class="tile-grid-2">
+      <div class="metric-tile" title="Stage 3 大模型复审 (severe_internal_risks_agy / gemini-4-hydrogen-sonar)，直接扣除 5h/周主额度，估算值基于轨迹格式化字符数，不含系统安全提示词">
+        <div class="tile-head">
+          <span class="swatch swatch-4"></span>
+          <span class="tile-lbl">Stage 3 大模型复审</span>
+          <span class="tile-pct">${s.s3EstCostUsd > 0 ? fmtUsd(s.s3EstCostUsd) : '$0'}</span>
+        </div>
+        <div class="tile-val">${fmtNum(s.s3Calls)} <span class="audit-val-unit">次</span></div>
+        <div class="audit-tile-sub">${escapeHtml(s3Sub)}</div>
+      </div>
+
+      <div class="metric-tile" title="Stage 2 轻量初审 (sir_flash_lite / MODEL_TIER_FLASH_LITE)">
+        <div class="tile-head">
+          <span class="swatch swatch-1"></span>
+          <span class="tile-lbl">Stage 2 轻量初审</span>
+          <span class="tile-pct">${s.s2EscalationRatePct}% 升级</span>
+        </div>
+        <div class="tile-val">${fmtNum(s.s2Calls)} <span class="audit-val-unit">次</span></div>
+        <div class="audit-tile-sub">${escapeHtml(s2Sub)}</div>
+      </div>
+
+      <div class="metric-tile" title="Stage 1 本地工具白名单检查 (agy_tool_safety)">
+        <div class="tile-head">
+          <span class="swatch swatch-2"></span>
+          <span class="tile-lbl">Stage 1 规则拦截</span>
+          <span class="tile-pct">${s.s1BlockRatePct}%</span>
+        </div>
+        <div class="tile-val">${fmtNum(s.s1Blocked)} <span class="audit-val-unit">/ ${fmtNum(s.s1Total)}</span></div>
+        <div class="audit-tile-sub">${escapeHtml(s1Sub)}</div>
+      </div>
+
+      <div class="${errTileCls}" title="监控 Stage 2 / Stage 3 的 HTTP 429 限流报错（429 会触发 Stage 3 升级风暴）">
+        <div class="tile-head">
+          <span class="swatch swatch-3"></span>
+          <span class="tile-lbl">429 限流 / 异常</span>
+          <span class="tile-pct">${has429 ? '告警' : '正常'}</span>
+        </div>
+        <div class="tile-val${has429 ? ' quota-val-danger' : ''}">${s.total429Count || 0} <span class="audit-val-unit">次 429</span></div>
+        <div class="audit-tile-sub">${escapeHtml(errSub)}</div>
+      </div>
+    </div>
+    ${reasonsHtml}
+    ${dailyHtml}
+    ${recentHtml}
+  `;
+}
+
+async function refreshAuditStats() {
+  try {
+    const res = await callApi(`/api/audit-stats?range=${encodeURIComponent(auditRange)}`, { method: 'GET' });
+    renderAuditStats(res);
+  } catch (err) {
+    const body = $('audit-monitor-body');
+    if (body) body.innerHTML = `<div class="empty-box">审计监控加载异常: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function triggerAuditSyncNow() {
+  const btn = $('btn-audit-sync');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '同步中...';
+  }
+  try {
+    const res = await callApi('/api/audit-stats/sync', {
+      method: 'POST',
+      body: { range: auditRange, rescan: false },
+    });
+    renderAuditStats(res);
+    toast(
+      res.syncedInserted > 0
+        ? `已新增持久化 ${res.syncedInserted} 条审计记录`
+        : '审计日志已是最新状态',
+    );
+  } catch (err) {
+    toast(`审计日志同步失败: ${err.message}`, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '立即同步';
     }
   }
 }
@@ -1203,7 +1461,7 @@ async function refreshAll(showSpin = false) {
     if (currentTab === 'tab-conv') {
       await Promise.all([refreshConversation(), refreshConversationList()]);
     } else if (currentTab === 'tab-quota') {
-      await refreshQuota();
+      await Promise.all([refreshQuota(), refreshAuditStats()]);
     } else if (currentTab === 'tab-global') {
       await refreshGlobal();
     }
@@ -1318,8 +1576,23 @@ function init() {
     quotaSampleBtn.addEventListener('click', triggerQuotaSampleNow);
   }
 
+  const auditRangeBtn = $('btn-audit-range');
+  if (auditRangeBtn) {
+    auditRangeBtn.addEventListener('click', () => {
+      const idx = AUDIT_RANGE_ORDER.indexOf(auditRange);
+      auditRange = AUDIT_RANGE_ORDER[(idx + 1) % AUDIT_RANGE_ORDER.length];
+      refreshAuditStats();
+    });
+  }
+
+  const auditSyncBtn = $('btn-audit-sync');
+  if (auditSyncBtn) {
+    auditSyncBtn.addEventListener('click', triggerAuditSyncNow);
+  }
+
   refreshAll(false);
   refreshQuota();
+  refreshAuditStats();
   setupAutoRefresh();
 }
 

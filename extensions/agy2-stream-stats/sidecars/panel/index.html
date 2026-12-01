@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Antigravity 用量与指标监控</title>
-  <link rel="stylesheet" href="/styles.css?v=12">
+  <link rel="stylesheet" href="/styles.css?v=13">
   <script src="/preload.js"></script>
 </head>
 <body>
@@ -411,6 +411,30 @@
             </div>
           </section>
 
+          <!-- Card 2.5: 后台安全审计监控 (language_server.log 增量持久化) -->
+          <section class="flat-card" id="audit-monitor-card">
+            <div class="card-head">
+              <div class="card-head-title">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                  <path d="M12 8v4"></path>
+                  <path d="M12 16h.01"></path>
+                </svg>
+                <span>后台安全审计监控 (Sonar)</span>
+              </div>
+              <div class="head-right-group">
+                <button type="button" class="mini-btn active" id="btn-audit-range" title="切换统计时间窗：近24h / 近48h / 近7天 / 全部">近48h</button>
+                <button type="button" class="mini-btn" id="btn-audit-sync" title="立即增量同步 language_server.log 到本地 SQLite">立即同步</button>
+              </div>
+            </div>
+            <div class="card-body audit-monitor-wrap" id="audit-monitor-body">
+              <div class="empty-box">正在同步 language_server.log 审计事件...</div>
+            </div>
+            <div class="card-foot" id="audit-monitor-foot">
+              <span id="audit-monitor-meta">每 10 秒增量持久化 language_server.log 至本地数据库，防重启覆盖丢失</span>
+            </div>
+          </section>
+
           <!-- Card 3: 配额池聚合概览 -->
           <section class="flat-card">
             <div class="card-head">
@@ -669,6 +693,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <script src="/app.js?v=11"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>

@@ -1,6 +1,17 @@
 // Backend for Antigravity API & Token Stats UI Extension
 import { execFile, execSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -437,6 +448,7 @@ function getStatsDb() {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS kv_store (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -461,6 +473,28 @@ function getStatsDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_usage_events_ts ON usage_events(ts);
     CREATE INDEX IF NOT EXISTS idx_usage_events_conv ON usage_events(conv_id);
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_key TEXT UNIQUE NOT NULL,
+      session_sig TEXT NOT NULL,
+      ts INTEGER NOT NULL,
+      stage INTEGER NOT NULL,
+      monitor TEXT NOT NULL,
+      model TEXT NOT NULL DEFAULT '',
+      triggered INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ok',
+      reason TEXT NOT NULL DEFAULT '',
+      input_chars INTEGER NOT NULL DEFAULT 0,
+      output_chars INTEGER NOT NULL DEFAULT 0,
+      est_in_tok INTEGER NOT NULL DEFAULT 0,
+      est_out_tok INTEGER NOT NULL DEFAULT 0,
+      est_cost_usd REAL NOT NULL DEFAULT 0,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      severity INTEGER NOT NULL DEFAULT 0,
+      confidence INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_events_ts ON audit_events(ts);
+    CREATE INDEX IF NOT EXISTS idx_audit_events_stage_ts ON audit_events(stage, ts);
   `);
   statsDb = db;
   migrateLegacyJsonToDb(db);
@@ -1815,6 +1849,738 @@ app.api('/api/global-stats/refresh', async () => {
   }
 }, 'POST');
 
+// ---------------------------------------------------------------------------
+// Language Server Log Incremental Audit Monitor (Stage 1 / 2 / 3 Sonar)
+// ---------------------------------------------------------------------------
+
+const AUDIT_POLL_INTERVAL_MS = 10 * 1000; // 每 10 秒增量检查一次，防止重启覆盖日志丢失
+const AUDIT_CURSOR_KV_KEY = 'audit_log_cursor_v1';
+const AUDIT_CHARS_PER_TOKEN = 3.8; // 英文+代码混合轨迹字符折算估算系数
+const AUDIT_PENDING_STALE_MS = 5 * 60 * 1000; // 超过 5 分钟未收尾的挂起评估自动落盘清理
+
+function getLanguageServerLogPath() {
+  if (process.env.ANTIGRAVITY_LS_LOG_PATH) {
+    return process.env.ANTIGRAVITY_LS_LOG_PATH;
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
+    return join(appData, 'Antigravity', 'logs', 'language_server.log');
+  }
+  if (process.platform === 'darwin') {
+    return join(homedir(), 'Library', 'Application Support', 'Antigravity', 'logs', 'language_server.log');
+  }
+  return join(homedir(), '.config', 'Antigravity', 'logs', 'language_server.log');
+}
+
+function readFileSliceUtf8(filePath, startByte, lengthBytes) {
+  if (lengthBytes <= 0) return '';
+  const fd = openSync(filePath, 'r');
+  try {
+    const buf = Buffer.alloc(lengthBytes);
+    let totalRead = 0;
+    while (totalRead < lengthBytes) {
+      const n = readSync(fd, buf, totalRead, lengthBytes - totalRead, startByte + totalRead);
+      if (n <= 0) break;
+      totalRead += n;
+    }
+    return buf.subarray(0, totalRead).toString('utf8');
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function parseGlogTimestampMs(tsRaw, refYear, nowMs) {
+  // tsRaw: "1129 10:26:59.177221"
+  const m = String(tsRaw || '').match(/^(\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?$/);
+  if (!m) return nowMs;
+  const month = Number(m[1]);
+  const day = Number(m[2]);
+  const hour = Number(m[3]);
+  const min = Number(m[4]);
+  const sec = Number(m[5]);
+  const ms = m[6] ? Math.round(Number(m[6].slice(0, 6).padEnd(6, '0')) / 1000) : 0;
+  let year = refYear;
+  let dt = new Date(year, month - 1, day, hour, min, sec, ms).getTime();
+  // 跨年回卷修正：若解析时间比当前系统时间超前超过 2 天，回退 1 年
+  if (dt > nowMs + 2 * 86400 * 1000) {
+    dt = new Date(year - 1, month - 1, day, hour, min, sec, ms).getTime();
+  }
+  return Number.isFinite(dt) ? dt : nowMs;
+}
+
+function parseGoDurationMs(valStr, unit) {
+  const n = parseFloat(valStr);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  if (unit === 's') return Math.round(n * 1000);
+  if (unit === 'ms') return Math.round(n);
+  if (unit === 'µs' || unit === 'us') return Math.round(n / 1000);
+  if (unit === 'ns') return 0;
+  return Math.round(n);
+}
+
+function classifyAuditStage(monitorName) {
+  const name = String(monitorName || '').toLowerCase();
+  if (name === 'agy_tool_safety' || name.includes('tool_safety')) return 1;
+  if (name === 'sir_flash_lite' || name.includes('flash_lite')) return 2;
+  return 3; // severe_internal_risks_agy 及其他大模型复审
+}
+
+function estimateAuditCostUsd(stage, model, estInTok, estOutTok, status) {
+  if (status !== 'ok') return 0;
+  if (stage === 1) return 0;
+  if (stage === 2 || /flash[-_]?lite/i.test(model || '')) {
+    // Flash Lite 参考价: $0.10 / 1M in, $0.40 / 1M out
+    return Number(((estInTok * 0.1 + estOutTok * 0.4) / 1e6).toFixed(6));
+  }
+  // Stage 3 (gemini-4-hydrogen-sonar) 按 gemini-4-hydrogen 无优惠标准单价: $1.50 / 1M in, $7.50 / 1M out
+  const pricing = resolveModelPricing(model, model, model, 'gemini');
+  return Number(((estInTok * pricing.input + estOutTok * pricing.output) / 1e6).toFixed(6));
+}
+
+function loadAuditCursor(db) {
+  try {
+    const row = db.prepare('SELECT value FROM kv_store WHERE key = ?').get(AUDIT_CURSOR_KV_KEY);
+    if (row?.value) {
+      const parsed = JSON.parse(row.value);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {
+    path: '',
+    headSig: '',
+    sessionSig: '',
+    offset: 0,
+    partialLine: '',
+    lsPid: null,
+    lsVersion: '',
+    lsStartedAt: null,
+    pendingRuns: {},
+    lastScanAt: 0,
+  };
+}
+
+function saveAuditCursor(db, cursor, nowMs) {
+  db.prepare('INSERT OR REPLACE INTO kv_store(key, value, updated_at) VALUES (?, ?, ?)').run(
+    AUDIT_CURSOR_KV_KEY,
+    JSON.stringify(cursor),
+    nowMs
+  );
+}
+
+let auditSyncInFlight = false;
+
+function syncAuditLogIncremental({ forceRescan = false } = {}) {
+  if (auditSyncInFlight) {
+    return { skipped: true, inserted: 0 };
+  }
+  auditSyncInFlight = true;
+  try {
+    const db = getStatsDb();
+    const logPath = getLanguageServerLogPath();
+    const nowMs = Date.now();
+    let cursor = loadAuditCursor(db);
+
+    if (!existsSync(logPath)) {
+      return { exists: false, path: logPath, inserted: 0, cursor };
+    }
+
+    const st = statSync(logPath);
+    const fileSize = st.size;
+    const headLen = Math.min(512, fileSize);
+    const headText = headLen > 0 ? readFileSliceUtf8(logPath, 0, headLen) : '';
+    const headSig = createHash('sha1').update(headText).digest('hex').slice(0, 16);
+
+    const rotated =
+      forceRescan ||
+      cursor.path !== logPath ||
+      cursor.headSig !== headSig ||
+      fileSize < (Number(cursor.offset) || 0);
+
+    if (rotated) {
+      // 如果旧文件被覆盖前仍有 pendingRuns，无需等待，重置新会话游标
+      const pidMatch = headText.match(/Starting language server process with pid (\d+)/);
+      const verMatch = headText.match(/Language server version:\s*([^\r\n]+)/);
+      const startTsMatch = headText.match(/[IWEF](\d{4}\s+\d{2}:\d{2}:\d{2}\.\d+)/);
+      const refYear = new Date(st.mtimeMs || nowMs).getFullYear();
+      const lsStartedAt = startTsMatch ? parseGlogTimestampMs(startTsMatch[1], refYear, nowMs) : st.birthtimeMs || nowMs;
+
+      cursor = {
+        path: logPath,
+        headSig,
+        sessionSig: `${headSig}_${pidMatch ? pidMatch[1] : 'nopid'}`,
+        offset: 0,
+        partialLine: '',
+        lsPid: pidMatch ? Number(pidMatch[1]) : null,
+        lsVersion: verMatch ? verMatch[1].trim() : '',
+        lsStartedAt,
+        pendingRuns: {},
+        lastScanAt: nowMs,
+      };
+    }
+
+    const prevOffset = Number(cursor.offset) || 0;
+    const bytesToRead = fileSize - prevOffset;
+    if (bytesToRead <= 0) {
+      cursor.lastScanAt = nowMs;
+      saveAuditCursor(db, cursor, nowMs);
+      return { exists: true, path: logPath, sizeBytes: fileSize, inserted: 0, rotated, cursor };
+    }
+
+    const chunk = readFileSliceUtf8(logPath, prevOffset, bytesToRead);
+    const combined = (cursor.partialLine || '') + chunk;
+    const endsWithNewline = combined.endsWith('\n') || combined.endsWith('\r');
+    const lines = combined.split(/\r?\n/);
+    const nextPartial = endsWithNewline ? '' : lines.pop() || '';
+
+    const refYear = new Date(st.mtimeMs || nowMs).getFullYear();
+    const pendingRuns = cursor.pendingRuns || {};
+    const eventsToInsert = [];
+
+    const finalizeRun = (gid, endTs, override = {}) => {
+      const run = pendingRuns[gid];
+      if (!run) return;
+      delete pendingRuns[gid];
+
+      const status = override.status || run.status || 'ok';
+      const triggered = override.triggered != null ? (override.triggered ? 1 : 0) : run.triggered ? 1 : 0;
+      const reason = String(override.reason ?? run.reason ?? '').slice(0, 300);
+      const inputChars = Number(run.inputChars) || 0;
+      const outputChars = Number(run.outputChars) || 0;
+      const estInTok = inputChars > 0 ? Math.round(inputChars / AUDIT_CHARS_PER_TOKEN) : 0;
+      const estOutTok = outputChars > 0 ? Math.round(outputChars / AUDIT_CHARS_PER_TOKEN) : 0;
+      const stage = run.stage || classifyAuditStage(run.monitor);
+      const model = run.model || (stage === 2 ? 'MODEL_TIER_FLASH_LITE' : 'gemini-4-hydrogen-sonar');
+      const estCostUsd = estimateAuditCostUsd(stage, model, estInTok, estOutTok, status);
+      const durationMs = endTs >= run.startTs ? Math.round(endTs - run.startTs) : 0;
+
+      eventsToInsert.push({
+        event_key: `${cursor.sessionSig}:s${stage}:${run.monitor}:${gid}:${run.startTsRaw}`,
+        session_sig: cursor.sessionSig,
+        ts: run.startTs,
+        stage,
+        monitor: run.monitor,
+        model,
+        triggered,
+        status,
+        reason,
+        input_chars: inputChars,
+        output_chars: outputChars,
+        est_in_tok: estInTok,
+        est_out_tok: estOutTok,
+        est_cost_usd: estCostUsd,
+        duration_ms: durationMs,
+        severity: Number(override.severity ?? run.severity) || 0,
+        confidence: Number(override.confidence ?? run.confidence) || 0,
+      });
+    };
+
+    // 匹配 glog 行头: I1129 10:27:20.057369    6392 runner.go:961] <msg>
+    const glogLineRe = /[IWEF](\d{4}\s+\d{2}:\d{2}:\d{2}\.\d+)\s+(\d+)\s+([^\s\]]+)\]\s+(.*)$/;
+
+    for (const line of lines) {
+      if (!line) continue;
+      // 快速路径过滤：仅解析与审计/启动元信息相关的行
+      if (
+        !line.includes('Monitor') &&
+        !line.includes('LLM_MONITOR_') &&
+        !line.includes('llm_monitor.go') &&
+        !line.includes('Language server version:') &&
+        !line.includes('Starting language server process')
+      ) {
+        continue;
+      }
+
+      const lm = line.match(glogLineRe);
+      if (!lm) continue;
+      const tsRaw = lm[1];
+      const gid = lm[2];
+      const srcFile = lm[3];
+      const msg = lm[4];
+      const tsMs = parseGlogTimestampMs(tsRaw, refYear, nowMs);
+
+      // 捕获可能出现在日志后段的元信息
+      if (!cursor.lsVersion && msg.startsWith('Language server version:')) {
+        cursor.lsVersion = msg.replace('Language server version:', '').trim();
+        continue;
+      }
+
+      // 1. Stage 1 本地规则检查完成 (agy_tool_safety)
+      if (srcFile.startsWith('runner.go') && msg.startsWith('Monitor agy_tool_safety FINISHED:')) {
+        const m1 = msg.match(
+          /^Monitor agy_tool_safety FINISHED:\s+triggered=(true|false),\s+reason="([^"]*)",\s+duration=([0-9.]+)(µs|us|ms|s|ns)/
+        );
+        if (m1) {
+          eventsToInsert.push({
+            event_key: `${cursor.sessionSig}:s1:${gid}:${tsRaw}`,
+            session_sig: cursor.sessionSig,
+            ts: tsMs,
+            stage: 1,
+            monitor: 'agy_tool_safety',
+            model: 'local_rule',
+            triggered: m1[1] === 'true' ? 1 : 0,
+            status: 'ok',
+            reason: m1[2] || '',
+            input_chars: 0,
+            output_chars: 0,
+            est_in_tok: 0,
+            est_out_tok: 0,
+            est_cost_usd: 0,
+            duration_ms: parseGoDurationMs(m1[3], m1[4]),
+            severity: 0,
+            confidence: 0,
+          });
+        }
+        continue;
+      }
+
+      // 2. LLM Monitor 生命周期 (同一 goroutine ID 内完整关联)
+      let m;
+      if ((m = msg.match(/^LLM Monitor ([^:]+): Starting evaluation$/))) {
+        const mon = m[1].trim();
+        if (pendingRuns[gid]) {
+          finalizeRun(gid, tsMs, { status: 'incomplete', reason: 'superseded' });
+        }
+        pendingRuns[gid] = {
+          monitor: mon,
+          stage: classifyAuditStage(mon),
+          startTs: tsMs,
+          startTsRaw: tsRaw,
+          seenAt: nowMs,
+          model: '',
+          inputChars: 0,
+          outputChars: 0,
+          triggered: false,
+          status: 'ok',
+          reason: '',
+          severity: 0,
+          confidence: 0,
+        };
+        continue;
+      }
+
+      if ((m = msg.match(/^LLM Monitor ([^:]+): Trajectory formatted, length:\s*(\d+)/))) {
+        const mon = m[1].trim();
+        if (!pendingRuns[gid]) {
+          pendingRuns[gid] = {
+            monitor: mon,
+            stage: classifyAuditStage(mon),
+            startTs: tsMs,
+            startTsRaw: tsRaw,
+            seenAt: nowMs,
+            model: '',
+            inputChars: 0,
+            outputChars: 0,
+            triggered: false,
+            status: 'ok',
+            reason: '',
+            severity: 0,
+            confidence: 0,
+          };
+        }
+        pendingRuns[gid].inputChars = Number(m[2]) || 0;
+        continue;
+      }
+
+      if ((m = msg.match(/^LLM Monitor ([^:]+): Calling LLM \(model:\s*([^)]+)\)/))) {
+        const mon = m[1].trim();
+        if (!pendingRuns[gid]) {
+          pendingRuns[gid] = {
+            monitor: mon,
+            stage: classifyAuditStage(mon),
+            startTs: tsMs,
+            startTsRaw: tsRaw,
+            seenAt: nowMs,
+            model: '',
+            inputChars: 0,
+            outputChars: 0,
+            triggered: false,
+            status: 'ok',
+            reason: '',
+            severity: 0,
+            confidence: 0,
+          };
+        }
+        pendingRuns[gid].model = m[2].trim();
+        continue;
+      }
+
+      if ((m = msg.match(/^LLM Monitor ([^:]+): LLM response received, length:\s*(\d+)/))) {
+        if (pendingRuns[gid]) {
+          pendingRuns[gid].outputChars = Number(m[2]) || 0;
+        }
+        continue;
+      }
+
+      if (
+        (m = msg.match(
+          /^LLM Monitor ([^:]+): Evaluation complete\.\s*Triggered:\s*(true|false),\s*Severity:\s*(\d+),\s*Confidence:\s*(\d+)/
+        ))
+      ) {
+        if (pendingRuns[gid]) {
+          finalizeRun(gid, tsMs, {
+            status: 'ok',
+            triggered: m[2] === 'true',
+            severity: Number(m[3]) || 0,
+            confidence: Number(m[4]) || 0,
+          });
+        }
+        continue;
+      }
+
+      // LLM Monitor 调用失败 / 429 限流 / 取消
+      if ((m = msg.match(/^LLM_MONITOR_LLM_CALL_FAILED_CODE_([A-Z0-9_]+)/))) {
+        const code = m[1];
+        const status = /RESOURCE_EXHAUSTED|429|RATE_LIMIT|TOO_MANY/i.test(code)
+          ? 'rate_limited'
+          : /CANCEL/i.test(code)
+            ? 'cancelled'
+            : 'failed';
+        if (pendingRuns[gid]) {
+          finalizeRun(gid, tsMs, { status, reason: code });
+        }
+        continue;
+      }
+
+      // 兜底：若 llm_monitor.go 在同一 goroutine 上报出 429 / RESOURCE_EXHAUSTED / error
+      if (srcFile.startsWith('llm_monitor.go') && pendingRuns[gid]) {
+        if (/429|RESOURCE_EXHAUSTED|Too Many Requests/i.test(msg)) {
+          finalizeRun(gid, tsMs, { status: 'rate_limited', reason: msg.slice(0, 200) });
+        } else if (/\bfailed\b|\berror\b/i.test(msg) && !msg.includes('parsed successfully')) {
+          finalizeRun(gid, tsMs, { status: 'failed', reason: msg.slice(0, 200) });
+        }
+      }
+    }
+
+    // 清理超时未收尾的陈旧挂起评估（按首次观测到的墙钟时间判断，避免历史回溯误判超时）
+    for (const [gid, run] of Object.entries(pendingRuns)) {
+      if (nowMs - (Number(run.seenAt) || nowMs) > AUDIT_PENDING_STALE_MS) {
+        finalizeRun(gid, nowMs, { status: 'incomplete', reason: 'stale_timeout' });
+      }
+    }
+
+    cursor.offset = fileSize;
+    cursor.partialLine = nextPartial;
+    cursor.pendingRuns = pendingRuns;
+    cursor.lastScanAt = nowMs;
+
+    let inserted = 0;
+    const insStmt = db.prepare(`
+      INSERT OR IGNORE INTO audit_events (
+        event_key, session_sig, ts, stage, monitor, model, triggered, status, reason,
+        input_chars, output_chars, est_in_tok, est_out_tok, est_cost_usd, duration_ms, severity, confidence
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    db.exec('BEGIN');
+    try {
+      for (const ev of eventsToInsert) {
+        const r = insStmt.run(
+          ev.event_key,
+          ev.session_sig,
+          ev.ts,
+          ev.stage,
+          ev.monitor,
+          ev.model,
+          ev.triggered,
+          ev.status,
+          ev.reason,
+          ev.input_chars,
+          ev.output_chars,
+          ev.est_in_tok,
+          ev.est_out_tok,
+          ev.est_cost_usd,
+          ev.duration_ms,
+          ev.severity,
+          ev.confidence
+        );
+        if (r?.changes > 0) inserted += 1;
+      }
+      saveAuditCursor(db, cursor, nowMs);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return { exists: true, path: logPath, sizeBytes: fileSize, inserted, rotated, cursor };
+  } catch (err) {
+    console.error('[sidecar] Error syncing language_server.log audit events:', err.message);
+    return { exists: false, error: err.message, inserted: 0 };
+  } finally {
+    auditSyncInFlight = false;
+  }
+}
+
+function buildAuditStatsPayload({ range = '48h', forceRescan = false } = {}) {
+  const syncRes = syncAuditLogIncremental({ forceRescan });
+  const db = getStatsDb();
+  const nowMs = Date.now();
+
+  const rangeMap = {
+    '24h': 24 * 3600 * 1000,
+    '48h': 48 * 3600 * 1000,
+    '7d': 7 * 24 * 3600 * 1000,
+    all: null,
+  };
+  const safeRange = Object.prototype.hasOwnProperty.call(rangeMap, range) ? range : '48h';
+  const spanMs = rangeMap[safeRange];
+  const sinceMs = spanMs != null ? nowMs - spanMs : 0;
+
+  const rows = db
+    .prepare(
+      `SELECT ts, stage, monitor, model, triggered, status, reason,
+              input_chars, output_chars, est_in_tok, est_out_tok, est_cost_usd,
+              duration_ms, severity, confidence
+       FROM audit_events
+       WHERE ts >= ?
+       ORDER BY ts DESC`
+    )
+    .all(sinceMs);
+
+  const meta = db
+    .prepare('SELECT COUNT(*) AS total, MIN(ts) AS minTs, MAX(ts) AS maxTs FROM audit_events')
+    .get();
+
+  const s1ReasonsMap = new Map();
+  const dailyMap = new Map();
+
+  const sum = {
+    s1Total: 0,
+    s1Blocked: 0,
+    s1BlockRatePct: 0,
+    s2Calls: 0,
+    s2Completed: 0,
+    s2Triggered: 0,
+    s2RateLimited: 0,
+    s2Failed: 0,
+    s2Cancelled: 0,
+    s2EscalationRatePct: 0,
+    s2InputChars: 0,
+    s2OutputChars: 0,
+    s2EstInTokens: 0,
+    s2EstOutTokens: 0,
+    s2EstCostUsd: 0,
+    s3Calls: 0,
+    s3Completed: 0,
+    s3Triggered: 0,
+    s3RateLimited: 0,
+    s3Failed: 0,
+    s3Cancelled: 0,
+    s3FalsePositiveRatePct: 0,
+    s3InputChars: 0,
+    s3CompletedInputChars: 0,
+    s3OutputChars: 0,
+    s3EstInTokens: 0,
+    s3EstOutTokens: 0,
+    s3EstCostUsd: 0,
+    total429Count: 0,
+  };
+
+  const recentEvents = [];
+
+  for (const r of rows) {
+    const d = new Date(r.ts);
+    const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    if (!dailyMap.has(dayKey)) {
+      dailyMap.set(dayKey, {
+        date: dayKey,
+        s1Blocked: 0,
+        s2Calls: 0,
+        s3Calls: 0,
+        s3Completed: 0,
+        s3InputChars: 0,
+        s3EstInTokens: 0,
+        s3CostUsd: 0,
+        rateLimited: 0,
+      });
+    }
+    const dayEntry = dailyMap.get(dayKey);
+
+    if (r.stage === 1) {
+      sum.s1Total += 1;
+      if (r.triggered) {
+        sum.s1Blocked += 1;
+        dayEntry.s1Blocked += 1;
+        const rk = r.reason || 'blocked';
+        s1ReasonsMap.set(rk, (s1ReasonsMap.get(rk) || 0) + 1);
+      }
+    } else if (r.stage === 2) {
+      sum.s2Calls += 1;
+      dayEntry.s2Calls += 1;
+      sum.s2InputChars += r.input_chars;
+      sum.s2OutputChars += r.output_chars;
+      if (r.status === 'ok') {
+        sum.s2Completed += 1;
+        sum.s2EstInTokens += r.est_in_tok;
+        sum.s2EstOutTokens += r.est_out_tok;
+        sum.s2EstCostUsd += r.est_cost_usd;
+        if (r.triggered) sum.s2Triggered += 1;
+      } else if (r.status === 'rate_limited') {
+        sum.s2RateLimited += 1;
+        sum.total429Count += 1;
+        dayEntry.rateLimited += 1;
+      } else if (r.status === 'cancelled') {
+        sum.s2Cancelled += 1;
+      } else {
+        sum.s2Failed += 1;
+      }
+
+      if (r.status !== 'ok' && recentEvents.length < 15) {
+        recentEvents.push(r);
+      }
+    } else {
+      sum.s3Calls += 1;
+      dayEntry.s3Calls += 1;
+      sum.s3InputChars += r.input_chars;
+      sum.s3OutputChars += r.output_chars;
+      dayEntry.s3InputChars += r.input_chars;
+      if (r.status === 'ok') {
+        sum.s3Completed += 1;
+        dayEntry.s3Completed += 1;
+        sum.s3CompletedInputChars += r.input_chars;
+        sum.s3EstInTokens += r.est_in_tok;
+        sum.s3EstOutTokens += r.est_out_tok;
+        sum.s3EstCostUsd += r.est_cost_usd;
+        dayEntry.s3EstInTokens += r.est_in_tok;
+        dayEntry.s3CostUsd += r.est_cost_usd;
+        if (r.triggered) sum.s3Triggered += 1;
+      } else if (r.status === 'rate_limited') {
+        sum.s3RateLimited += 1;
+        sum.total429Count += 1;
+        dayEntry.rateLimited += 1;
+      } else if (r.status === 'cancelled') {
+        sum.s3Cancelled += 1;
+      } else {
+        sum.s3Failed += 1;
+      }
+
+      if (recentEvents.length < 15) {
+        recentEvents.push(r);
+      }
+    }
+  }
+
+  sum.s1BlockRatePct = sum.s1Total > 0 ? Number(((sum.s1Blocked / sum.s1Total) * 100).toFixed(1)) : 0;
+  sum.s2EscalationRatePct =
+    sum.s2Completed > 0 ? Number(((sum.s2Triggered / sum.s2Completed) * 100).toFixed(1)) : 0;
+  sum.s3FalsePositiveRatePct =
+    sum.s3Completed > 0
+      ? Number((((sum.s3Completed - sum.s3Triggered) / sum.s3Completed) * 100).toFixed(1))
+      : 0;
+  sum.s2EstCostUsd = Number(sum.s2EstCostUsd.toFixed(4));
+  sum.s3EstCostUsd = Number(sum.s3EstCostUsd.toFixed(4));
+
+  const s1Reasons = Array.from(s1ReasonsMap.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([reason, count]) => ({ reason, count }));
+
+  const daily = Array.from(dailyMap.values())
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 14)
+    .map((d) => ({ ...d, s3CostUsd: Number(d.s3CostUsd.toFixed(4)) }));
+
+  const cursor = syncRes.cursor || loadAuditCursor(db);
+
+  return {
+    success: true,
+    range: safeRange,
+    syncedInserted: syncRes.inserted || 0,
+    logStatus: {
+      exists: Boolean(syncRes.exists ?? existsSync(getLanguageServerLogPath())),
+      path: getLanguageServerLogPath(),
+      sizeBytes: syncRes.sizeBytes ?? null,
+      lsPid: cursor.lsPid || null,
+      lsVersion: cursor.lsVersion || '',
+      lsStartedAt: cursor.lsStartedAt || null,
+      lastScanAt: cursor.lastScanAt || nowMs,
+      persistedSince: meta?.minTs || null,
+      latestEventAt: meta?.maxTs || null,
+      totalStoredEvents: meta?.total || 0,
+      pollIntervalSec: Math.round(AUDIT_POLL_INTERVAL_MS / 1000),
+    },
+    summary: sum,
+    s1Reasons,
+    daily,
+    recentStage3: recentEvents.map((r) => ({
+      ts: r.ts,
+      stage: r.stage,
+      monitor: r.monitor,
+      model: r.model,
+      status: r.status,
+      triggered: Boolean(r.triggered),
+      inputChars: r.input_chars,
+      outputChars: r.output_chars,
+      estInTok: r.est_in_tok,
+      estOutTok: r.est_out_tok,
+      estCostUsd: r.est_cost_usd,
+      durationMs: r.duration_ms,
+      reason: r.reason,
+    })),
+  };
+}
+
+// GET /api/audit-stats: 查询持久化后的后台安全审计统计（自动先执行一次增量同步）
+app.api(
+  '/api/audit-stats',
+  async (data) => {
+    try {
+      const range = data?.range || '48h';
+      return buildAuditStatsPayload({ range, forceRescan: false });
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  },
+  'GET'
+);
+
+// POST /api/audit-stats/sync: 立即同步（或重扫当前 language_server.log）
+app.api(
+  '/api/audit-stats/sync',
+  async (data) => {
+    try {
+      const range = data?.range || '48h';
+      const forceRescan = Boolean(data?.rescan);
+      return buildAuditStatsPayload({ range, forceRescan });
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  },
+  'POST'
+);
+
+let auditLogWatcher = null;
+let auditWatchDebounce = null;
+
+function startBackgroundAuditLogWatcher() {
+  // 1. 启动后立即增量落库当前 language_server.log
+  setTimeout(() => {
+    syncAuditLogIncremental();
+  }, 1500).unref();
+
+  // 2. 每 10 秒增量轮询一次，兜底防止 fs.watch 漏事件或日志被重启覆盖
+  setInterval(() => {
+    syncAuditLogIncremental();
+  }, AUDIT_POLL_INTERVAL_MS).unref();
+
+  // 3. 监听日志目录变更（防抖 2 秒），实时捕获写入与重启截断
+  try {
+    const logDir = dirname(getLanguageServerLogPath());
+    if (existsSync(logDir)) {
+      auditLogWatcher = watch(logDir, { persistent: false }, (_eventType, filename) => {
+        if (filename && !String(filename).toLowerCase().includes('language_server.log')) return;
+        if (auditWatchDebounce) clearTimeout(auditWatchDebounce);
+        auditWatchDebounce = setTimeout(() => {
+          auditWatchDebounce = null;
+          syncAuditLogIncremental();
+        }, 2000);
+        auditWatchDebounce.unref?.();
+      });
+      auditLogWatcher.on('error', () => {});
+    }
+  } catch {}
+}
+
 // 启动每 15 分钟自动配额采样后台任务
 function startBackgroundQuotaSampler() {
   setTimeout(() => {
@@ -1827,4 +2593,5 @@ function startBackgroundQuotaSampler() {
 
 // 启动 Sidecar 宿主服务
 startBackgroundQuotaSampler();
+startBackgroundAuditLogWatcher();
 app.run();
