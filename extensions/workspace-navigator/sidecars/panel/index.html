@@ -4,65 +4,62 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>工作区与 Git 管理器</title>
-  <link rel="stylesheet" href="/styles.css?v=13">
+  <link rel="stylesheet" href="/agy2/compiled_tailwind.css">
+  <link rel="stylesheet" href="/agy2/jetbox.css">
+  <link rel="stylesheet" href="/agy2/ui.css">
+  <link rel="stylesheet" href="/styles.css?v=14">
   <script src="/preload.js"></script>
+  <script src="/agy2/theme.js"></script>
 </head>
-<body>
+<body data-agy-theme="onyx" data-agy-font="google-sans">
   <div id="app" class="app-container">
     <!-- 顶部栏 -->
     <header class="top-bar">
       <div class="brand-row">
         <div class="brand-title">
           <span class="brand-icon-box">
-            <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            <svg class="brand-icon" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+              <path d="M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H362q14.46,0 27.81,5.62T413-758.92L471.92-700H787.69Q818-700 839-679t21,51.31v375.38Q860-222 839-201t-51.31,21H172.31Zm0-60H787.69q5.39,0 8.85-3.46t3.46-8.85V-627.69q0-5.39-3.46-8.85T787.69-640H447.38l-76.54-76.54q-1.92-1.92-4.04-2.69T362.38-720H172.31q-5.39,0-8.85,3.46T160-707.69v455.38q0,5.39 3.46,8.85t8.85,3.46ZM160-240q0,0 0-3.46t0-8.85V-707.69q0-5.39 0-8.85t0-3.46t0,0.77t0,2.69V-640q0,0 0,3.46t0,8.85v375.38q0,5.39 0,8.85t0,3.46Z"/>
             </svg>
           </span>
           <span class="brand-text">Navigator</span>
         </div>
 
         <button type="button" class="ws-badge" id="ws-badge" title="点击复制当前工作区路径">
-          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 7v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z"></path>
+          <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+            <path d="M170-180q-29.15,0-49.58-20.42T100-250V-707.69q0-29.15 21.58-50.73T172.31-780H362q14.46,0 27.81,5.62T413-758.92L471.92-700H826.54q12.77,0 21.38,8.62T856.54-670t-8.62,21.38T826.54-640H447.38l-80-80H172.31q-5.39,0-8.85,3.46T160-707.69V-240q0-5.39 2.12-4.04t5.58,3.27l77.85-259.92q7.23-23.31 26.62-37.46t43.08-14.15H829.69q36.77,0 58.35,29.23t11.35,63.77L830.46-229.69q-6.85,22.54-25.65,36.11T763.08-180H170Zm60.54-60h531q4.23,0 7.5-2.31t4.42-6.54l68.15-227.69q1.92-6.15-1.92-10.96t-10-4.81H315.23q-4.23,0-7.5,2.31t-4.42,6.54L230.54-240ZM160-500.08V-707.69q0-5.39 0-8.85t0-3.46v80q0,0 0,39.77t0,100.15ZM230.54-240l72.77-243.46q1.15-4.23 1.92-6.54t0.77-2.31t-1.35,4.81t-3.27,10.96L233.23-248.85q-1.15,4.23-1.92,6.54T230.54-240Z"/>
           </svg>
           <span id="ws-badge-text">加载中...</span>
         </button>
 
         <button type="button" class="branch-pill" id="header-branch-pill" style="display: none;" title="点击切换至源代码管理">
           <span class="status-dot" id="header-branch-dot"></span>
-          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2">
-            <line x1="6" y1="3" x2="6" y2="15"></line>
-            <circle cx="18" cy="6" r="3"></circle>
-            <circle cx="6" cy="18" r="3"></circle>
-            <path d="M18 9a9 9 0 0 1-9 9"></path>
+          <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+            <path d="M450-180V-467.85l-210-210V-560H180V-780H400v60H282.15L510-492.15V-180H450ZM580.15-536.77l-43.38-43.38L677.85-720H560v-60H780v220H720V-677.85L580.15-536.77Z"/>
           </svg>
           <span id="header-branch-text">main</span>
         </button>
 
         <div class="header-actions">
           <button type="button" class="icon-btn icon-btn-round" id="btn-refresh" title="立即刷新 (Ctrl+Shift+R)">
-            <svg id="icon-refresh" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2.1">
-              <path d="M23 4v6h-6M1 20v-6h6"></path>
-              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            <svg id="icon-refresh" viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <path d="M481.54-180q-125.62,0-212.81-87.17T181.54-479.94t87.19-212.83T481.54-780q70.15,0 132.77,31.19t104.15,88.04V-780h60v244.61H533.85v-60h158q-31.62-57.92-87.69-91.27T481.54-720q-100,0-170,70t-70,170t70,170t170,70q77,0 139-44t87-116h63.23Q743.54-302.08 663.5-241.04T481.54-180Z"/>
             </svg>
           </button>
         </div>
       </div>
 
-      <!-- 分段导航 -->
-      <nav class="nav-tabs" role="tablist">
-        <button type="button" class="nav-tab active" id="tab-files" data-target="files" role="tab" aria-selected="true">
-          <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 7v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-6l-2-2H5a2 2 0 0 0-2 2z"></path>
+      <!-- 分段导航 (Antigravity 2 toggle-group) -->
+      <nav class="nav-tabs" data-slot="toggle-group" role="tablist">
+        <button type="button" class="nav-tab active" id="tab-files" data-target="files" data-pressed="" role="tab" aria-selected="true">
+          <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path d="M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H362q14.46,0 27.81,5.62T413-758.92L471.92-700H787.69Q818-700 839-679t21,51.31v375.38Q860-222 839-201t-51.31,21H172.31Zm0-60H787.69q5.39,0 8.85-3.46t3.46-8.85V-627.69q0-5.39-3.46-8.85T787.69-640H447.38l-76.54-76.54q-1.92-1.92-4.04-2.69T362.38-720H172.31q-5.39,0-8.85,3.46T160-707.69v455.38q0,5.39 3.46,8.85t8.85,3.46ZM160-240q0,0 0-3.46t0-8.85V-707.69q0-5.39 0-8.85t0-3.46t0,0.77t0,2.69V-640q0,0 0,3.46t0,8.85v375.38q0,5.39 0,8.85t0,3.46Z"/>
           </svg>
           <span>文件浏览器</span>
         </button>
         <button type="button" class="nav-tab" id="tab-git" data-target="git" role="tab" aria-selected="false">
-          <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="6" y1="3" x2="6" y2="15"></line>
-            <circle cx="18" cy="6" r="3"></circle>
-            <circle cx="6" cy="18" r="3"></circle>
-            <path d="M18 9a9 9 0 0 1-9 9"></path>
+          <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+            <path d="M450-180V-467.85l-210-210V-560H180V-780H400v60H282.15L510-492.15V-180H450ZM580.15-536.77l-43.38-43.38L677.85-720H560v-60H780v220H720V-677.85L580.15-536.77Z"/>
           </svg>
           <span>源代码管理</span>
           <span class="badge" id="git-change-count" style="display: none;">0</span>
@@ -75,53 +72,40 @@
       <!-- ==================== Tab 1: 文件浏览器 ==================== -->
       <section id="view-files" class="view-panel active">
         <div class="files-panel-wrap">
-          <section class="flat-card files-flat-card">
+          <section class="flat-card agy-card files-flat-card">
             <!-- 紧凑一体化操作工具栏 -->
             <div class="explorer-toolbar">
               <div class="search-box">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="11" cy="11" r="8"></circle>
-                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                  <path d="M380.77-335.39q-102.46,0-173.54-71.08T136.16-580t71.08-173.54t173.54-71.08t173.54,71.08T625.38-580q0,42.85-14.38,81.85t-38.38,67.85L802.77-200.15q8.31,8.31 8.5,20.88T802.77-158t-21.08,8.69T760.62-158L530.46-388.16q-30,24.77-69,38.77t-80.69,14Zm0-60q77.31,0 130.96-53.65T565.39-580T511.73-710.96T380.77-764.62T249.81-710.96T196.15-580t53.65,130.96t130.96,53.65Z"/>
                 </svg>
                 <input type="text" id="file-filter-input" placeholder="搜索文件或目录 (Ctrl+F)..." autocomplete="off" />
                 <button type="button" class="clear-btn" id="btn-clear-filter" style="display: none;" title="清空筛选">×</button>
               </div>
               <div class="explorer-tool-group">
                 <button type="button" class="icon-btn filter-toggle-btn" id="btn-filter-git-only" title="仅显示含 Git 变更的文件">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="18" cy="18" r="3"></circle>
-                    <circle cx="6" cy="6" r="3"></circle>
-                    <path d="M13 6h3a2 2 0 0 1 2 2v7"></path>
-                    <line x1="6" y1="9" x2="6" y2="21"></line>
+                  <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M450-180V-467.85l-210-210V-560H180V-780H400v60H282.15L510-492.15V-180H450ZM580.15-536.77l-43.38-43.38L677.85-720H560v-60H780v220H720V-677.85L580.15-536.77Z"/>
                   </svg>
                 </button>
                 <button type="button" class="icon-btn filter-toggle-btn" id="btn-toggle-ignored" title="显示/隐藏默认忽略的目录与文件 (.git / node_modules 等)">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
+                  <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M595.58-384.51q47.5-47.59 47.5-115.58T595.49-615.58t-115.58-47.5T364.42-615.49t-47.5,115.58t47.59,115.49t115.58,47.5t115.49-47.59ZM403.5-423.5Q372-455 372-500t31.5-76.5T480-608t76.5,31.5T588-500t-31.5,76.5T480-392t-76.5-31.5ZM228.62-296.12Q115.16-372.23 61.54-500q53.62-127.77 167.02-203.88T479.95-780t251.44,76.11T898.46-500Q844.84-372.23 731.44-296.12T480.05-220T228.62-296.12ZM480-500ZM687.5-339.5Q782-399 832-500Q782-601 687.5-660.5T480-720T272.5-660.5T128-500q50,101 144.5,160.5T480-280t207.5-59.5Z"/>
                   </svg>
                 </button>
                 <button type="button" class="icon-btn" id="btn-new-file-top" title="在根目录新建文件">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                    <polyline points="14 2 14 8 20 8"></polyline>
-                    <line x1="12" y1="11" x2="12" y2="17"></line>
-                    <line x1="9" y1="14" x2="15" y2="14"></line>
+                  <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M330-250H630v-60H330v60Zm0-160H630v-60H330v60ZM252.31-100Q222-100 201-121t-21-51.31V-787.69Q180-818 201-839t51.31-21H570L780-650v477.69Q780-142 759-121t-51.31,21H252.31ZM540-620V-800H252.31q-4.62,0-8.46,3.85T240-787.69v615.38q0,4.62 3.85,8.46t8.46,3.85H707.69q4.62,0 8.46-3.85t3.85-8.46V-620H540ZM240-800v180V-800v180v447.69q0,4.62 0,8.46t0,3.85t0-3.85t0-8.46V-787.69q0-4.62 0-8.46t0-3.85Z"/>
                   </svg>
                 </button>
                 <button type="button" class="icon-btn" id="btn-new-folder-top" title="在根目录新建文件夹">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
-                    <line x1="12" y1="11" x2="12" y2="17"></line>
-                    <line x1="9" y1="14" x2="15" y2="14"></line>
+                  <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H362q14.46,0 27.81,5.62T413-758.92L471.92-700H787.69Q818-700 839-679t21,51.31v375.38Q860-222 839-201t-51.31,21H172.31Zm0-60H787.69q5.39,0 8.85-3.46t3.46-8.85V-627.69q0-5.39-3.46-8.85T787.69-640H447.38l-76.54-76.54q-1.92-1.92-4.04-2.69T362.38-720H172.31q-5.39,0-8.85,3.46T160-707.69v455.38q0,5.39 3.46,8.85t8.85,3.46ZM160-240q0,0 0-3.46t0-8.85V-707.69q0-5.39 0-8.85t0-3.46t0,0.77t0,2.69V-640q0,0 0,3.46t0,8.85v375.38q0,5.39 0,8.85t0,3.46ZM570-410v50q0,12.77 8.62,21.38T600-330t21.38-8.62T630-360v-50h50q12.77,0 21.38-8.62T710-440t-8.62-21.38T680-470H630v-50q0-12.77-8.62-21.38T600-550t-21.38,8.62T570-520v50H520q-12.77,0-21.38,8.62T490-440t8.62,21.38T520-410h50Z"/>
                   </svg>
                 </button>
                 <button type="button" class="icon-btn" id="btn-collapse-all" title="全部折叠">
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="4 14 10 14 10 20"></polyline>
-                    <polyline points="20 10 14 10 14 4"></polyline>
-                    <line x1="14" y1="10" x2="21" y2="3"></line>
-                    <line x1="3" y1="21" x2="10" y2="14"></line>
+                  <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M296-93.85L253.85-136L480-362.15L706.15-136L664-93.85l-184-184l-184,184Zm184-504L253.85-824L296-866.15l184,184l184-184L706.15-824L480-597.85Z"/>
                   </svg>
                 </button>
               </div>
@@ -133,7 +117,7 @@
               <button type="button" class="tiny-btn" id="btn-active-path-copy" title="复制路径">复制</button>
             </div>
 
-            <div class="tree-container" id="file-tree-container">
+            <div class="tree-container" id="file-tree-container" data-native-scrollbar="true">
               <div class="loading-state">
                 <div class="spinner"></div>
                 <span>正在扫描工作区文件...</span>
@@ -153,16 +137,13 @@
 
       <!-- ==================== Tab 2: 源代码管理 ==================== -->
       <section id="view-git" class="view-panel">
-        <div class="scroll-body">
+        <div class="scroll-body" data-native-scrollbar="true">
           <!-- 非 Git 仓库状态卡 -->
-          <section id="git-not-repo" class="flat-card" style="display: none;">
+          <section id="git-not-repo" class="flat-card agy-card" style="display: none;">
             <div class="card-head">
               <div class="card-head-title">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="6" y1="3" x2="6" y2="15"></line>
-                  <circle cx="18" cy="6" r="3"></circle>
-                  <circle cx="6" cy="18" r="3"></circle>
-                  <path d="M18 9a9 9 0 0 1-9 9"></path>
+                <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                  <path d="M450-180V-467.85l-210-210V-560H180V-780H400v60H282.15L510-492.15V-180H450ZM580.15-536.77l-43.38-43.38L677.85-720H560v-60H780v220H720V-677.85L580.15-536.77Z"/>
                 </svg>
                 <span>Git 版本控制</span>
               </div>
@@ -191,9 +172,8 @@
 
               <div class="not-git-actions">
                 <button type="button" class="btn btn-cta" id="btn-git-init">
-                  <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="2.2">
-                    <line x1="12" y1="5" x2="12" y2="19"></line>
-                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                    <path d="M450-450H250q-12.75,0-21.37-8.63T220-480.01t8.62-21.37T250-510H450V-710q0-12.75 8.63-21.37T480.01-740t21.37,8.62T510-710v200H710q12.75,0 21.37,8.63T740-479.99t-8.62,21.37T710-450H510v200q0,12.75-8.63,21.37T479.99-220t-21.37-8.62T450-250V-450Z"/>
                   </svg>
                   <span>初始化 Git 仓库 (git init)</span>
                 </button>
@@ -209,19 +189,16 @@
           <!-- Git 正常视图 -->
           <div id="git-content" class="git-layout">
             <!-- Card 1: 分支与远端同步 -->
-            <section class="flat-card git-section" id="section-branches">
+            <section class="flat-card agy-card git-section" id="section-branches">
               <div class="card-head section-header" id="header-branches">
                 <div class="card-head-title">
                   <span class="chevron expanded">
-                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5">
-                      <polyline points="9 18 15 12 9 6"/>
+                    <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                      <path d="M517.85-480L354.92-642.92q-8.31-8.31-8.5-20.88t8.5-21.27T376-693.77t21.08,8.69L576.85-505.31q5.62,5.62 7.92,11.85T587.08-480t-2.31,13.46t-7.92,11.85L397.08-274.92q-8.31,8.31-20.88,8.5t-21.27-8.5T346.23-296t8.69-21.08L517.85-480Z"/>
                     </svg>
                   </span>
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <line x1="6" y1="3" x2="6" y2="15"></line>
-                    <circle cx="18" cy="6" r="3"></circle>
-                    <circle cx="6" cy="18" r="3"></circle>
-                    <path d="M18 9a9 9 0 0 1-9 9"></path>
+                  <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                    <path d="M450-180V-467.85l-210-210V-560H180V-780H400v60H282.15L510-492.15V-180H450ZM580.15-536.77l-43.38-43.38L677.85-720H560v-60H780v220H720V-677.85L580.15-536.77Z"/>
                   </svg>
                   <span>分支与远端</span>
                 </div>
@@ -295,28 +272,28 @@
                 <!-- 远端同步与 Stash 快捷操作胶囊栏 -->
                 <div class="git-ops-row">
                   <button type="button" class="op-pill" id="btn-git-fetch" title="获取远端最新状态 (git fetch --all --prune)">
-                    <svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                    <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <path d="M481.54-180q-125.62,0-212.81-87.17T181.54-479.94t87.19-212.83T481.54-780q70.15,0 132.77,31.19t104.15,88.04V-780h60v244.61H533.85v-60h158q-31.62-57.92-87.69-91.27T481.54-720q-100,0-170,70t-70,170t70,170t170,70q77,0 139-44t87-116h63.23Q743.54-302.08 663.5-241.04T481.54-180Z"/>
                     </svg>
                     <span>Fetch</span>
                   </button>
                   <button type="button" class="op-pill" id="btn-git-pull" title="拉取当前分支更新 (git pull)">
-                    <svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2">
-                      <line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>
+                    <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <path d="M450-780v485.08L222.15-522.77L180-480L480-180L780-480l-42.15-42.77L510-294.92V-780H450Z"/>
                     </svg>
                     <span>Pull</span>
                     <span id="pull-count-badge" class="inline-count count-warn" style="display: none;">0</span>
                   </button>
                   <button type="button" class="op-pill" id="btn-git-push" title="推送当前分支 (git push)">
-                    <svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2">
-                      <line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>
+                    <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <path d="M450-180V-665.08L222.15-437.23L180-480L480-780L780-480l-42.15,42.77L510-665.08V-180H450Z"/>
                     </svg>
                     <span>Push</span>
                     <span id="push-count-badge" class="inline-count count-ok" style="display: none;">0</span>
                   </button>
                   <button type="button" class="op-pill" id="btn-git-stash" title="储藏工作区更改 (git stash push -u)">
-                    <svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                    <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <path d="M480-256.16L626.15-402.31L584-444.46l-74,74v-178H450v178l-74-74l-42.15,42.15L480-256.16ZM200-643.85v431.54q0,5.39 3.46,8.85t8.85,3.46H747.69q5.39,0 8.85-3.46t3.46-8.85V-643.85H200ZM215.39-140q-29.92,0-52.65-22.73T140-215.39V-679.77q0-12.85 4.12-24.5t12.35-21.5l56.15-67.92q9.85-12.85 24.62-19.58T268.46-820h422.3q16.46,0 31.42,6.73T747-793.69L803.54-725q8.23,9.85 12.35,21.69T820-678.61v463.23q0,29.92-22.73,52.65T744.61-140H215.39Zm0.23-563.84H744l-43.62-51.92q-1.92-1.92-4.42-3.08T690.77-760H268.85q-2.69,0-5.19,1.15t-4.42,3.08l-43.62,51.92ZM480-421.92Z"/>
                     </svg>
                     <span>Stash</span>
                   </button>
@@ -332,13 +309,13 @@
                     <span>储藏栈 (Stash List)</span>
                     <button type="button" class="tiny-btn" id="btn-git-stash-pop" title="弹出最近一次储藏 (git stash pop)">弹出最新 (Pop)</button>
                   </div>
-                  <div class="stash-list" id="stash-list"></div>
+                  <div class="stash-list" id="stash-list" data-native-scrollbar="true"></div>
                 </div>
 
                 <!-- 分支过滤与搜索 -->
                 <div class="branch-filter-section">
-                  <div class="branch-tabs" role="tablist">
-                    <button type="button" class="branch-tab active" data-filter="all" id="btab-all">
+                  <div class="branch-tabs" data-slot="toggle-group" role="tablist">
+                    <button type="button" class="branch-tab active" data-filter="all" data-pressed="" id="btab-all">
                       <span>全部</span>
                       <span class="inline-count" id="count-branch-all">0</span>
                     </button>
@@ -352,9 +329,8 @@
                     </button>
                   </div>
                   <div class="search-box branch-search-box">
-                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                      <circle cx="11" cy="11" r="8"></circle>
-                      <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                      <path d="M380.77-335.39q-102.46,0-173.54-71.08T136.16-580t71.08-173.54t173.54-71.08t173.54,71.08T625.38-580q0,42.85-14.38,81.85t-38.38,67.85L802.77-200.15q8.31,8.31 8.5,20.88T802.77-158t-21.08,8.69T760.62-158L530.46-388.16q-30,24.77-69,38.77t-80.69,14Zm0-60q77.31,0 130.96-53.65T565.39-580T511.73-710.96T380.77-764.62T249.81-710.96T196.15-580t53.65,130.96t130.96,53.65Z"/>
                     </svg>
                     <input type="text" id="branch-filter-input" placeholder="筛选分支、提交或作者..." autocomplete="off" />
                     <button type="button" class="clear-btn" id="btn-clear-branch-filter" style="display: none;">×</button>
@@ -362,7 +338,7 @@
                 </div>
 
                 <!-- 分支列表 -->
-                <div class="branch-list" id="branch-list">
+                <div class="branch-list" id="branch-list" data-native-scrollbar="true">
                   <div class="loading-state">
                     <div class="spinner"></div>
                     <span>加载分支列表中...</span>
@@ -377,18 +353,16 @@
             </section>
 
             <!-- Card 2: 工作区更改与代码提交 -->
-            <section class="flat-card git-section">
+            <section class="flat-card agy-card git-section">
               <div class="card-head section-header" id="header-changes">
                 <div class="card-head-title">
                   <span class="chevron expanded">
-                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5">
-                      <polyline points="9 18 15 12 9 6"/>
+                    <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                      <path d="M517.85-480L354.92-642.92q-8.31-8.31-8.5-20.88t8.5-21.27T376-693.77t21.08,8.69L576.85-505.31q5.62,5.62 7.92,11.85T587.08-480t-2.31,13.46t-7.92,11.85L397.08-274.92q-8.31,8.31-20.88,8.5t-21.27-8.5T346.23-296t8.69-21.08L517.85-480Z"/>
                     </svg>
                   </span>
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                    <polyline points="14 2 14 8 20 8"></polyline>
-                    <line x1="9" y1="15" x2="15" y2="15"></line>
+                  <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                    <path d="M510-530h60v-80h80v-60H570v-80H510v80H430v60h80v80ZM430-370H650v-60H430v60ZM332.31-220Q302-220 281-241t-21-51.31V-827.69Q260-858 281-879t51.31-21H610L820-690v397.69Q820-262 799-241t-51.31,21H332.31Zm0-60H747.69q4.62,0 8.46-3.85t3.85-8.46V-660L580-840H332.31q-4.62,0-8.46,3.85T320-827.69v535.38q0,4.62 3.85,8.46t8.46,3.85Zm-160,220Q142-60 121-81t-21-51.31V-660h60v527.69q0,4.62 3.85,8.46t8.46,3.85H580v60H172.31ZM320-280q0,0 0-3.85t0-8.46V-827.69q0-4.62 0-8.46t0-3.85v180v367.69q0,4.62 0,8.46t0,3.85Z"/>
                   </svg>
                   <span>更改与提交</span>
                 </div>
@@ -418,38 +392,43 @@
                   </div>
                 </div>
 
-                <!-- Commit Composer -->
-                <div class="commit-box">
-                  <div class="commit-prefix-bar" id="commit-prefix-bar">
-                    <button type="button" class="prefix-chip" data-prefix="feat: ">feat</button>
-                    <button type="button" class="prefix-chip" data-prefix="fix: ">fix</button>
-                    <button type="button" class="prefix-chip" data-prefix="refactor: ">refactor</button>
-                    <button type="button" class="prefix-chip" data-prefix="style: ">style</button>
-                    <button type="button" class="prefix-chip" data-prefix="docs: ">docs</button>
-                    <button type="button" class="prefix-chip" data-prefix="chore: ">chore</button>
-                  </div>
-                  <textarea
-                    id="commit-msg-input"
-                    class="commit-textarea"
-                    rows="2"
-                    placeholder="输入提交说明 (Ctrl+Enter 快捷提交)..."
-                  ></textarea>
-                  <div class="commit-toolbar">
-                    <div class="commit-toolbar-left">
-                      <label class="amend-label" title="修正上一次提交 (git commit --amend)">
-                        <input type="checkbox" id="chk-commit-amend" />
-                        <span>Amend</span>
-                      </label>
-                      <button type="button" class="mini-btn mini-btn-ai" id="btn-ai-commit" title="让 Agent 根据当前 Diff 自动生成提交说明">
-                        ✨ AI 说明
+                <!-- Commit Composer (Antigravity 2 surface-composer) -->
+                <div class="commit-box surface-composer">
+                  <div class="surface-composer-card commit-box-inner">
+                    <div class="commit-prefix-bar" id="commit-prefix-bar">
+                      <button type="button" class="prefix-chip" data-prefix="feat: ">feat</button>
+                      <button type="button" class="prefix-chip" data-prefix="fix: ">fix</button>
+                      <button type="button" class="prefix-chip" data-prefix="refactor: ">refactor</button>
+                      <button type="button" class="prefix-chip" data-prefix="style: ">style</button>
+                      <button type="button" class="prefix-chip" data-prefix="docs: ">docs</button>
+                      <button type="button" class="prefix-chip" data-prefix="chore: ">chore</button>
+                    </div>
+                    <textarea
+                      id="commit-msg-input"
+                      class="commit-textarea"
+                      rows="2"
+                      placeholder="输入提交说明 (Ctrl+Enter 快捷提交)..."
+                    ></textarea>
+                    <div class="commit-toolbar">
+                      <div class="commit-toolbar-left">
+                        <label class="amend-label" title="修正上一次提交 (git commit --amend)">
+                          <input type="checkbox" id="chk-commit-amend" />
+                          <span>Amend</span>
+                        </label>
+                        <button type="button" class="mini-btn mini-btn-ai" id="btn-ai-commit" title="让 Agent 根据当前 Diff 自动生成提交说明">
+                          <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                            <path d="M740-616.16L697.69-710l-93.84-42.31l93.84-42.31L740-888.46l42.31,93.84l93.84,42.31L782.31-710L740-616.16Zm0,544.61l-42.31-93.84l-93.84-42.31L697.69-250L740-343.84L782.31-250l93.84,42.31l-93.84,42.31L740-71.54ZM355.38-208.47L270.77-395.39L83.85-480l186.92-84.61l84.61-186.92L440-564.61L626.92-480L440-395.39L355.38-208.47Zm0-145.53l40-86l86-40l-86-40l-40-86l-40,86l-86,40l86,40l40,86Zm0-126Z"/>
+                          </svg>
+                          <span>AI 说明</span>
+                        </button>
+                      </div>
+                      <button type="button" class="btn btn-cta btn-sm" id="btn-git-commit">
+                        <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                          <path d="M382-339.38L727.54-684.92q8.92-8.92 20.88-9.12t21.27,9.12T779-663.54t-9.31,21.38l-362.38,363Q396.46-268.31 382-268.31t-25.31-10.85l-167-167q-8.92-8.92-8.81-21.19t9.42-21.58t21.38-9.31t21.38,9.31L382-339.38Z"/>
+                        </svg>
+                        <span id="btn-git-commit-label">提交更改</span>
                       </button>
                     </div>
-                    <button type="button" class="btn btn-cta btn-sm" id="btn-git-commit">
-                      <svg viewBox="0 0 24 24" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="2.6">
-                        <polyline points="20 6 9 17 4 12"></polyline>
-                      </svg>
-                      <span id="btn-git-commit-label">提交更改</span>
-                    </button>
                   </div>
                 </div>
 
@@ -484,17 +463,16 @@
             </section>
 
             <!-- Card 3: 提交历史 (Timeline) -->
-            <section class="flat-card git-section">
+            <section class="flat-card agy-card git-section">
               <div class="card-head section-header" id="header-commits">
                 <div class="card-head-title">
                   <span class="chevron expanded">
-                    <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5">
-                      <polyline points="9 18 15 12 9 6"/>
+                    <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                      <path d="M517.85-480L354.92-642.92q-8.31-8.31-8.5-20.88t8.5-21.27T376-693.77t21.08,8.69L576.85-505.31q5.62,5.62 7.92,11.85T587.08-480t-2.31,13.46t-7.92,11.85L397.08-274.92q-8.31,8.31-20.88,8.5t-21.27-8.5T346.23-296t8.69-21.08L517.85-480Z"/>
                     </svg>
                   </span>
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="12 6 12 12 16 14"></polyline>
+                  <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                    <path d="M479.23-140q-120.61,0-212.61-73.62T148.69-402q-3.23-11.92 3.88-21.92t20.27-11.62q12.15-1.62 21.88,4.85t13.58,19Q231.15-319 306.73-259.5T479.23-200q117,0 198.5-81.5T759.23-480t-81.5-198.5T479.23-760q-65.54,0-122.85,29.12t-98.69,80.11h74.62q12.77,0 21.38,8.62t8.62,21.38t-8.62,21.38t-21.38,8.62H195.39q-15.46,0-25.81-10.35t-10.35-25.81V-763.85q0-12.77 8.62-21.38t21.38-8.62t21.38,8.62t8.62,21.38v64.77q48.69-57.46 116.61-89.19T479.23-820q70.77,0 132.61,26.77t107.85,72.77t72.77,107.85T819.23-480T792.46-347.39T719.69-239.54T611.85-166.77T479.23-140Zm31.15-352.15l110,110q8.31,8.31 8.5,20.88T620.38-340t-21.08,8.69T578.23-340l-117-117q-5.62-5.62-8.23-12.15t-2.62-13.77V-650q0-12.77 8.62-21.38T480.38-680t21.38,8.62T510.38-650v157.85Z"/>
                   </svg>
                   <span>提交历史 (Timeline)</span>
                 </div>
@@ -503,9 +481,8 @@
 
               <div class="card-body compact-list section-body" id="body-commits">
                 <div class="search-box commit-search-box">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="11" cy="11" r="8"></circle>
-                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+                    <path d="M380.77-335.39q-102.46,0-173.54-71.08T136.16-580t71.08-173.54t173.54-71.08t173.54,71.08T625.38-580q0,42.85-14.38,81.85t-38.38,67.85L802.77-200.15q8.31,8.31 8.5,20.88T802.77-158t-21.08,8.69T760.62-158L530.46-388.16q-30,24.77-69,38.77t-80.69,14Zm0-60q77.31,0 130.96-53.65T565.39-580T511.73-710.96T380.77-764.62T249.81-710.96T196.15-580t53.65,130.96t130.96,53.65Z"/>
                   </svg>
                   <input type="text" id="commit-filter-input" placeholder="搜索 Commit 说明、Hash 或作者..." autocomplete="off" />
                   <button type="button" class="clear-btn" id="btn-clear-commit-filter" style="display: none;">×</button>
@@ -523,7 +500,7 @@
 
     <!-- Modal: File Preview -->
     <div id="modal-file-viewer" class="modal-overlay" style="display: none;">
-      <div class="modal-card flat-card">
+      <div class="modal-card agy-dialog">
         <div class="card-head modal-header">
           <div class="modal-title-wrap">
             <span class="file-icon" id="preview-file-icon"></span>
@@ -535,17 +512,14 @@
             <button type="button" class="mini-btn" id="btn-copy-file-content" title="复制文件内容">复制内容</button>
             <button type="button" class="mini-btn" id="btn-copy-path" title="复制相对路径">路径</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-open-agy" title="在 Antigravity 中打开查看">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
-                <polyline points="15 3 21 3 21 9"></polyline>
-                <line x1="10" y1="14" x2="21" y2="3"></line>
+              <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M212.31-140Q182-140 161-161t-21-51.31V-747.69Q140-778 161-799t51.31-21H464.61v60H212.31q-4.62,0-8.46,3.85T200-747.69v535.38q0,4.62 3.85,8.46t8.46,3.85H747.69q4.62,0 8.46-3.85t3.85-8.46V-464.61h60v252.31Q820-182 799-161t-51.31,21H212.31ZM388.77-346.62l-42.15-42.15L717.85-760H560v-60H820v260H760V-717.85L388.77-346.62Z"/>
               </svg>
               <span>打开</span>
             </button>
             <button type="button" class="btn btn-cta btn-sm" id="btn-send-file-agent" title="发送文件给 Agent">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M140-190V-770L828.46-480L140-190Zm60-90L674-480L200-680v147.69L416.92-480L200-427.69V-280Zm0,0V-480V-680v147.69v104.61V-280Z"/>
               </svg>
               <span>Agent</span>
             </button>
@@ -554,7 +528,7 @@
         </div>
         <div class="modal-body code-viewer-body">
           <div id="preview-image-wrap" class="image-preview-wrap" style="display: none;"></div>
-          <div class="code-container" id="preview-code-container">
+          <div class="code-container code-block" id="preview-code-container" data-native-scrollbar="true">
             <div class="code-lines" id="preview-code-content"></div>
           </div>
         </div>
@@ -563,7 +537,7 @@
 
     <!-- Modal: Diff Viewer -->
     <div id="modal-diff-viewer" class="modal-overlay" style="display: none;">
-      <div class="modal-card modal-large flat-card">
+      <div class="modal-card modal-large agy-dialog">
         <div class="card-head modal-header">
           <div class="modal-title-wrap">
             <span class="diff-badge" id="diff-status-tag">DIFF</span>
@@ -583,9 +557,8 @@
               <span>原文件</span>
             </button>
             <button type="button" class="btn btn-cta btn-sm" id="btn-send-diff-agent" title="发给 Agent Review">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="22" y1="2" x2="11" y2="13"></line>
-                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              <svg viewBox="0 -960 960 960" width="13" height="13" fill="currentColor" aria-hidden="true">
+                <path d="M140-190V-770L828.46-480L140-190Zm60-90L674-480L200-680v147.69L416.92-480L200-427.69V-280Zm0,0V-480V-680v147.69v104.61V-280Z"/>
               </svg>
               <span>Review</span>
             </button>
@@ -595,21 +568,18 @@
         <div id="diff-commit-files-bar" class="commit-files-bar" style="display: none;"></div>
         <div id="diff-branch-summary-bar" class="branch-diff-summary-bar" style="display: none;"></div>
         <div class="modal-body diff-viewer-body">
-          <div class="diff-container" id="diff-code-container"></div>
+          <div class="diff-container code-block" id="diff-code-container" data-native-scrollbar="true"></div>
         </div>
       </div>
     </div>
 
     <!-- Modal: Create Branch -->
     <div id="modal-branch-create" class="modal-overlay" style="display: none;">
-      <div class="modal-card modal-prompt-card flat-card">
+      <div class="modal-card modal-prompt-card agy-dialog">
         <div class="card-head modal-header">
           <div class="modal-title-wrap">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="6" y1="3" x2="6" y2="15"></line>
-              <circle cx="18" cy="6" r="3"></circle>
-              <circle cx="6" cy="18" r="3"></circle>
-              <path d="M18 9a9 9 0 0 1-9 9"></path>
+            <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+              <path d="M450-180V-467.85l-210-210V-560H180V-780H400v60H282.15L510-492.15V-180H450ZM580.15-536.77l-43.38-43.38L677.85-720H560v-60H780v220H720V-677.85L580.15-536.77Z"/>
             </svg>
             <span class="modal-title">新建 Git 分支</span>
           </div>
@@ -640,7 +610,7 @@
 
     <!-- Modal: Merge Branch -->
     <div id="modal-branch-merge" class="modal-overlay" style="display: none;">
-      <div class="modal-card modal-prompt-card flat-card">
+      <div class="modal-card modal-prompt-card agy-dialog">
         <div class="card-head modal-header">
           <div class="modal-title-wrap">
             <span class="modal-title">合并分支 (Git Merge)</span>
@@ -676,7 +646,7 @@
 
     <!-- Modal: Rebase Branch -->
     <div id="modal-branch-rebase" class="modal-overlay" style="display: none;">
-      <div class="modal-card modal-prompt-card flat-card">
+      <div class="modal-card modal-prompt-card agy-dialog">
         <div class="card-head modal-header">
           <div class="modal-title-wrap">
             <span class="modal-title">变基分支 (Git Rebase)</span>
@@ -707,11 +677,11 @@
     </div>
 
     <!-- Context Menu Dropdown -->
-    <div id="context-menu" class="context-menu" style="display: none;"></div>
+    <div id="context-menu" class="context-menu agy-popover" style="display: none;"></div>
 
     <!-- Modal: Input Prompt -->
     <div id="modal-prompt" class="modal-overlay modal-prompt-overlay" style="display: none;">
-      <div class="modal-card modal-prompt-card flat-card">
+      <div class="modal-card modal-prompt-card agy-dialog">
         <div class="card-head modal-header">
           <span class="modal-title" id="prompt-title">输入名称</span>
           <button type="button" class="icon-btn modal-close" id="btn-close-prompt-modal">×</button>
@@ -729,7 +699,7 @@
 
     <!-- Modal: Confirm Dialog -->
     <div id="modal-confirm" class="modal-overlay modal-confirm-overlay" style="display: none;">
-      <div class="modal-card modal-prompt-card flat-card">
+      <div class="modal-card modal-prompt-card agy-dialog">
         <div class="card-head modal-header">
           <span class="modal-title" id="confirm-title">确认操作</span>
           <button type="button" class="icon-btn modal-close" id="btn-close-confirm-modal">×</button>

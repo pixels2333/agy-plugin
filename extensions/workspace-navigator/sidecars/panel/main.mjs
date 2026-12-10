@@ -15,6 +15,7 @@ import {
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
+import { registerAgy2UiRoutes } from './agy2-assets.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STARTED_AT = Date.now();
@@ -39,6 +40,7 @@ const readLocal = (name) => readFileSync(join(HERE, name), 'utf8');
 app.page('/', () => new Response(readLocal('index.html'), { contentType: 'text/html', headers: { 'Cache-Control': 'no-cache' } }));
 app.page('/app.js', () => new Response(readLocal('app.js'), { contentType: 'application/javascript', headers: { 'Cache-Control': 'no-cache' } }));
 app.api('/styles.css', () => new Response(readLocal('styles.css'), { contentType: 'text/css', headers: { 'Cache-Control': 'no-cache' } }), 'GET');
+registerAgy2UiRoutes(app, HERE);
 
 // ---------------------------------------------------------------------------
 // Workspace path helper & security

@@ -1,0 +1,382 @@
+/*
+ * Antigravity 2 Shared UI Design Tokens & Reactive Host Theme Primitives
+ * Loaded right after /agy2/compiled_tailwind.css and before panel styles.css.
+ * Works both with live Antigravity 2 themes (Onyx, One Dark Pro, Tokyo Night,
+ * Solarized, VS Code Host Themes, High Contrast) and standalone offline.
+ */
+
+:root,
+html.light {
+  color-scheme: light;
+  --background: var(--vscode-editor-background, #FFFFFF);
+  --foreground: var(--vscode-foreground, #0A0A0C);
+  --primary: var(--vscode-button-background, #2F75C3);
+  --primary-foreground: var(--vscode-button-foreground, #FFFFFF);
+  --accent: var(--primary);
+  --sidebar: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background, color-mix(in srgb, var(--foreground) 2.4%, var(--background))));
+  --sidebar-secondary: color-mix(in srgb, var(--foreground) 7.5%, var(--sidebar));
+  --sidebar-muted: color-mix(in srgb, var(--foreground) 4.2%, var(--sidebar));
+  --secondary: var(--vscode-button-secondaryBackground, var(--vscode-input-background, color-mix(in srgb, var(--foreground) 6%, var(--background))));
+  --secondary-foreground: color-mix(in srgb, var(--foreground) 78%, var(--background));
+  --muted: color-mix(in srgb, var(--foreground) 3.8%, var(--background));
+  --muted-foreground: var(--vscode-descriptionForeground, color-mix(in srgb, var(--foreground) 55%, var(--background)));
+  --placeholder: var(--vscode-disabledForeground, color-mix(in srgb, var(--foreground) 40%, var(--background)));
+  --card: var(--vscode-editorWidget-background, color-mix(in srgb, var(--background) 30%, #FFFFFF));
+  --card-border: var(--vscode-widget-border, color-mix(in srgb, var(--foreground) 8%, var(--card)));
+  --border: var(--vscode-widget-border, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+  --content: var(--background);
+  --error: var(--vscode-errorForeground, #f05151);
+  --warning: var(--vscode-editorWarning-foreground, #ac830b);
+  --link: var(--vscode-textLink-foreground, var(--primary));
+  --success: var(--vscode-terminal-ansiGreen, #58983f);
+  --code-foreground: var(--vscode-textPreformat-foreground, #a31515);
+  --chart-1: var(--primary);
+  --chart-2: var(--vscode-charts-green, var(--success));
+  --chart-3: var(--vscode-charts-yellow, var(--warning));
+  --chart-4: var(--vscode-charts-purple, color-mix(in srgb, var(--primary) 52%, #7c3aed));
+  --editor-diff-inserted-line-background: var(--vscode-diffEditor-insertedLineBackground, #1e863829);
+  --editor-diff-removed-line-background: var(--vscode-diffEditor-removedLineBackground, #ff00001f);
+  --editor-diff-inserted-text-background: var(--vscode-diffEditor-insertedTextBackground, #1e86383c);
+  --editor-diff-removed-text-background: var(--vscode-diffEditor-removedTextBackground, #ff000034);
+
+  /* Live Reactive Derived Surfaces (adapt automatically to any active theme) */
+  --shell: var(--sidebar);
+  --glass: var(--card);
+  --glass-border: var(--card-border);
+  --glass-highlight: color-mix(in srgb, #FFFFFF 75%, var(--card));
+  --scrim: color-mix(in srgb, var(--foreground) 28%, transparent);
+  --onyx-frame: color-mix(in srgb, var(--foreground) 3.5%, var(--card));
+  --onyx-well: color-mix(in srgb, var(--foreground) 6.5%, var(--background));
+  --onyx-raised: var(--card);
+  --onyx-selected: color-mix(in srgb, var(--foreground) 7.5%, var(--sidebar));
+  --onyx-key: var(--card);
+
+  --nux-radius-md: 12px;
+  --nux-radius-lg: 16px;
+  --nux-radius-xl: 20px;
+  --nux-radius-2xl: 24px;
+  --nux-radius-pill: 9999px;
+  --nux-composer-radius: var(--nux-radius-xl);
+  --nux-composer-frame-radius: calc(var(--nux-composer-radius) + 1px);
+  --nux-focus-ring: color-mix(in srgb, var(--primary) 55%, transparent);
+
+  --agy-font-sans: "Google Sans Flex", "Google Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif;
+  --agy-font-mono: var(--editor-font-family, "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+}
+
+html.dark {
+  color-scheme: dark;
+  --background: var(--vscode-editor-background, #070708);
+  --foreground: var(--vscode-foreground, #FFFFFF);
+  --primary: var(--vscode-button-background, #2F71E3);
+  --primary-foreground: var(--vscode-button-foreground, #FFFFFF);
+  --accent: var(--primary);
+  --sidebar: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background, color-mix(in srgb, var(--foreground) 4%, var(--background))));
+  --sidebar-secondary: color-mix(in srgb, var(--foreground) 9%, var(--sidebar));
+  --sidebar-muted: color-mix(in srgb, var(--foreground) 4.8%, var(--sidebar));
+  --secondary: var(--vscode-button-secondaryBackground, var(--vscode-input-background, color-mix(in srgb, var(--foreground) 7.5%, var(--background))));
+  --secondary-foreground: color-mix(in srgb, var(--foreground) 75%, var(--background));
+  --muted: color-mix(in srgb, var(--foreground) 4.2%, var(--background));
+  --muted-foreground: var(--vscode-descriptionForeground, color-mix(in srgb, var(--foreground) 52%, var(--background)));
+  --placeholder: var(--vscode-disabledForeground, color-mix(in srgb, var(--foreground) 36%, var(--background)));
+  --card: var(--vscode-editorWidget-background, color-mix(in srgb, var(--foreground) 5%, var(--background)));
+  --card-border: var(--vscode-widget-border, color-mix(in srgb, var(--foreground) 9%, var(--card)));
+  --border: var(--vscode-widget-border, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+  --content: var(--background);
+  --error: var(--vscode-errorForeground, #de5555);
+  --warning: var(--vscode-editorWarning-foreground, #f3c949);
+  --link: var(--vscode-textLink-foreground, var(--primary));
+  --success: var(--vscode-terminal-ansiGreen, #7aae66);
+  --code-foreground: var(--vscode-textPreformat-foreground, #d7ba7d);
+  --chart-1: var(--primary);
+  --chart-2: var(--vscode-charts-green, var(--success));
+  --chart-3: var(--vscode-charts-yellow, var(--warning));
+  --chart-4: var(--vscode-charts-purple, color-mix(in srgb, var(--primary) 52%, #a78bfa));
+  --editor-diff-inserted-line-background: var(--vscode-diffEditor-insertedLineBackground, #66e87b1f);
+  --editor-diff-removed-line-background: var(--vscode-diffEditor-removedLineBackground, #f5918233);
+  --editor-diff-inserted-text-background: var(--vscode-diffEditor-insertedTextBackground, #66e87b38);
+  --editor-diff-removed-text-background: var(--vscode-diffEditor-removedTextBackground, #f5918240);
+
+  /* Live Reactive Derived Surfaces (adapt automatically to any active dark theme) */
+  --shell: var(--sidebar);
+  --glass: var(--card);
+  --glass-border: var(--card-border);
+  --glass-highlight: color-mix(in srgb, var(--foreground) 8.5%, transparent);
+  --scrim: rgb(0 0 0 / 0.64);
+  --onyx-frame: color-mix(in srgb, var(--background) 40%, var(--card));
+  --onyx-well: color-mix(in srgb, #000000 22%, var(--background));
+  --onyx-raised: color-mix(in srgb, var(--foreground) 2.5%, var(--card));
+  --onyx-selected: var(--sidebar-secondary);
+  --onyx-key: color-mix(in srgb, var(--foreground) 8%, var(--card));
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+}
+
+body[data-agy-theme] {
+  font-family: var(--agy-font-sans) !important;
+  background-color: var(--background) !important;
+  color: var(--foreground) !important;
+  -webkit-font-smoothing: antialiased;
+  --glass-shadow: 0 12px 32px -12px rgb(16 32 80 / 0.14), 0 2px 6px -2px rgb(16 32 80 / 0.05);
+}
+
+body[data-agy-theme].dark {
+  --glass-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.55), 0 2px 8px -2px rgb(0 0 0 / 0.35);
+}
+
+/* Native Antigravity 2 Scrollbar */
+[data-native-scrollbar] {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
+}
+
+[data-native-scrollbar]::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+[data-native-scrollbar]::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-native-scrollbar]::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 9999px;
+}
+
+[data-native-scrollbar]::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--foreground) 38%, transparent);
+}
+
+/* Antigravity 2 Segmented Toggle Group (reactive border & shadow across all host themes) */
+body[data-agy-theme] [data-slot="toggle-group"],
+html.dark body[data-agy-theme] [data-slot="toggle-group"] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--nux-radius-pill);
+  border: 1px solid var(--border);
+  background-color: var(--onyx-well);
+}
+
+body[data-agy-theme] [data-slot="toggle-group"] > button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 0 solid transparent;
+  border-radius: var(--nux-radius-pill);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+body[data-agy-theme] [data-slot="toggle-group"] > button:hover:not([data-pressed]):not(.active) {
+  color: var(--foreground);
+}
+
+body[data-agy-theme] [data-slot="toggle-group"] > button:is([data-pressed], .active) {
+  background-color: var(--onyx-key);
+  color: var(--foreground);
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 72%, var(--onyx-key)), 0 0 0 0.5px var(--border), 0 1px 2px rgb(10 10 12 / 0.05);
+}
+
+body[data-agy-theme].dark [data-slot="toggle-group"] > button:is([data-pressed], .active) {
+  background-color: var(--onyx-key);
+  color: var(--foreground);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 11%, transparent), 0 0 0 0.5px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+/* Antigravity 2 Card & Section Headers (ET / CT / DT) */
+.agy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agy-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.agy-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--foreground);
+  letter-spacing: -0.008em;
+}
+
+.agy-section-title svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.agy-card {
+  background-color: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--nux-radius-md);
+  overflow: hidden;
+}
+
+.agy-card-pad {
+  padding: 12px;
+}
+
+/* Antigravity 2 Composer Surface (reactive outer bevel + raised card across all themes) */
+body[data-agy-theme] .surface-composer,
+.surface-composer {
+  padding: 1px;
+  border-radius: var(--nux-composer-frame-radius);
+  background-color: var(--onyx-frame);
+  box-shadow: inset 0 1px 2px rgb(10 10 12 / 0.015), 0 0 0 3px var(--onyx-frame), 0 0 0 4px var(--border), 0 10px 24px -10px rgb(10 10 12 / 0.06);
+}
+
+body[data-agy-theme].dark .surface-composer {
+  background-color: var(--onyx-frame);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.25), 0 0 0 3px var(--onyx-frame), 0 0 0 4px var(--border), 0 14px 32px -12px rgb(0 0 0 / 0.32);
+}
+
+body[data-agy-theme] .surface-composer > .surface-composer-card,
+.surface-composer > .surface-composer-card {
+  border-radius: var(--nux-composer-radius);
+  background-color: var(--onyx-raised);
+  padding: 10px 11px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 72%, var(--onyx-raised)), 0 0 0 1px var(--border);
+}
+
+body[data-agy-theme].dark .surface-composer > .surface-composer-card {
+  background-color: var(--onyx-raised);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 8%, transparent), 0 0 0 1px var(--card-border);
+}
+
+/* Antigravity 2 Buttons (Usb / Vsb parity) */
+.agy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: inherit;
+  font-weight: 500;
+  line-height: 1;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  outline: none;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.agy-btn:disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.agy-btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.agy-btn-xs { height: 24px; padding: 0 8px; font-size: 11px; border-radius: 6px; }
+.agy-btn-icon { width: 26px; height: 26px; padding: 0; border-radius: 7px; flex-shrink: 0; }
+.agy-btn-icon-sm { width: 22px; height: 22px; padding: 0; border-radius: 6px; flex-shrink: 0; }
+
+.agy-btn-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.agy-btn-primary:hover { opacity: 0.9; }
+
+.agy-btn-secondary {
+  background-color: var(--secondary);
+  color: var(--secondary-foreground);
+}
+.agy-btn-secondary:hover {
+  color: var(--foreground);
+  background-color: color-mix(in srgb, var(--foreground) 11%, transparent);
+}
+
+.agy-btn-outline {
+  background-color: transparent;
+  border-color: var(--border);
+  color: var(--secondary-foreground);
+}
+.agy-btn-outline:hover {
+  color: var(--foreground);
+  background-color: var(--secondary);
+}
+
+.agy-btn-ghost {
+  background-color: transparent;
+  color: var(--muted-foreground);
+}
+.agy-btn-ghost:hover {
+  color: var(--foreground);
+  background-color: var(--secondary);
+}
+
+.agy-btn-danger {
+  background-color: var(--error);
+  color: #FFFFFF;
+}
+.agy-btn-danger:hover { opacity: 0.9; }
+
+/* Badges / Pills */
+.agy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 4px 9px;
+  border-radius: var(--nux-radius-pill);
+  border: 1px solid var(--border);
+  background-color: var(--secondary);
+  color: var(--secondary-foreground);
+}
+
+/* Dialogs & Popovers */
+.agy-dialog {
+  background-color: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--nux-radius-xl);
+  box-shadow: var(--glass-shadow);
+  color: var(--foreground);
+}
+
+.agy-popover {
+  background-color: var(--card);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--nux-radius-md);
+  box-shadow: var(--glass-shadow);
+  color: var(--foreground);
+}
+
+[hidden] {
+  display: none !important;
+}

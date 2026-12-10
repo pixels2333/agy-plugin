@@ -108,20 +108,21 @@ function fmtResetCountdown(isoStr) {
 
 function makeRingSvg(pct) {
   const safePct = Math.min(100, Math.max(0, Number(pct) || 0));
-  const r = 23;
+  const r = 13;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - safePct / 100);
   const color =
-    safePct < 20 ? 'var(--status-err)' : safePct < 50 ? 'var(--status-warn)' : 'var(--primary-color)';
+    safePct < 10 ? 'var(--status-err)' : safePct < 25 ? 'var(--status-warn)' : 'var(--status-ok)';
   return `
-    <svg width="64" height="64" viewBox="0 0 64 64" style="display:block">
-      <circle cx="32" cy="32" r="29" fill="none" stroke="var(--border-color)" stroke-width="1" stroke-dasharray="2 3"/>
-      <circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--surface-recessed)" stroke-width="5"/>
-      <circle cx="32" cy="32" r="${r}" fill="none" stroke="${color}" stroke-width="5"
-        stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
-        transform="rotate(-90 32 32)" style="transition:stroke-dashoffset .3s ease"/>
-      <text x="32" y="35" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor" font-family="ui-monospace, monospace">${safePct}%</text>
-    </svg>
+    <div class="relative rounded-full flex items-center justify-center" style="width:100%;height:100%">
+      <svg aria-hidden="true" viewBox="0 0 32 32" shape-rendering="geometricPrecision" style="width:100%;height:100%;transform:rotate(-90deg);display:block">
+        <circle cx="16" cy="16" r="${r}" fill="transparent" stroke="currentColor" stroke-opacity="0.28" class="text-muted-foreground" stroke-width="3"/>
+        <circle cx="16" cy="16" r="${r}" fill="transparent" stroke="${color}" stroke-width="3.8"
+          stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
+          stroke-linecap="butt" style="transition:stroke-dashoffset .3s ease"/>
+      </svg>
+      <span class="ring-center-label">${safePct}%</span>
+    </div>
   `;
 }
 
@@ -222,14 +223,22 @@ function switchToConversation(convId) {
     select.value = selectedConvId;
   }
 
-  document.querySelectorAll('.nav-tab').forEach((b) => b.classList.remove('active'));
+  document.querySelectorAll('.nav-tab').forEach((b) => {
+    b.classList.remove('active');
+    b.removeAttribute('data-pressed');
+    b.setAttribute('aria-selected', 'false');
+  });
   document.querySelectorAll('.view-panel').forEach((p) => {
     p.classList.remove('active');
     p.hidden = true;
   });
   const convTabBtn = document.querySelector('.nav-tab[data-tab="tab-conv"]');
   const convPane = $('tab-conv');
-  if (convTabBtn) convTabBtn.classList.add('active');
+  if (convTabBtn) {
+    convTabBtn.classList.add('active');
+    convTabBtn.setAttribute('data-pressed', '');
+    convTabBtn.setAttribute('aria-selected', 'true');
+  }
   if (convPane) {
     convPane.hidden = false;
     convPane.classList.add('active');
@@ -627,6 +636,20 @@ function getEtaBanner(windows, now) {
   return { text: '15m 采样点积累中（满 25 分钟自动拟合耗尽预测）', tone: '' };
 }
 
+function getQuotaColorMap() {
+  const theme = window.__agy2Theme;
+  const isLight = theme ? !theme.isDark : document.documentElement.classList.contains('light');
+  const readVar = (name, fb) => (theme && typeof theme.getVar === 'function' ? theme.getVar(name, fb) : fb);
+  const cPrimary = readVar('--primary-color', isLight ? '#2F75C3' : '#60a5fa');
+  const cTone4 = readVar('--tone-4', isLight ? '#7c3aed' : '#a78bfa');
+  const cOk = readVar('--status-ok', isLight ? '#58983f' : '#7aae66');
+  return {
+    '5h': (theme && theme.resolveColor?.(cTone4, cTone4)) || cTone4,
+    weekly: (theme && theme.resolveColor?.(cPrimary, cPrimary)) || cPrimary,
+    fallback: (theme && theme.resolveColor?.(cOk, cOk)) || cOk,
+  };
+}
+
 function buildQuotaCurveSvg(windows, rangeMode, now) {
   const W = 400;
   const H = 76;
@@ -650,7 +673,7 @@ function buildQuotaCurveSvg(windows, rangeMode, now) {
   const X = (t) => (((t - x0) / (x1 - x0)) * W).toFixed(1);
   const Y = (pct) => (padT + ((100 - Math.min(100, Math.max(0, pct))) / 100) * plotH).toFixed(1);
 
-  const colorMap = { '5h': '#a78bfa', weekly: '#38bdf8' };
+  const colorMap = getQuotaColorMap();
   const parts = [];
 
   // Horizontal gridlines: 100%, 50%, 0%
@@ -676,7 +699,7 @@ function buildQuotaCurveSvg(windows, rangeMode, now) {
 
   // Solid data curves + latest dot + dotted ETA projection
   for (const w of windows) {
-    const stroke = colorMap[w.window] || '#34d399';
+    const stroke = colorMap[w.window] || colorMap.fallback;
     const pts = (w.points || []).filter((p) => p.at >= x0 && p.at <= x1);
     const liveAt = Math.min(x1, now);
     if (!pts.length || liveAt - pts[pts.length - 1].at > 1000) {
@@ -750,7 +773,7 @@ function renderQuotaEstimate(res) {
   }
 
   const now = Date.now();
-  const colorMap = { '5h': '#a78bfa', weekly: '#38bdf8' };
+  const colorMap = getQuotaColorMap();
 
   const groupsHtml = groups
     .map((g) => {
@@ -855,7 +878,7 @@ function renderQuotaEstimate(res) {
 
       const latestCardsHtml = windows
         .map((w) => {
-          const dotColor = colorMap[w.window] || '#34d399';
+          const dotColor = colorMap[w.window] || colorMap.fallback;
           const ls = w.estimate?.latestSample;
           if (!ls) {
             return `
@@ -902,7 +925,7 @@ function renderQuotaEstimate(res) {
       const etaBanner = getEtaBanner(windows, now);
       const legendHtml = windows
         .map((w) => {
-          const dotColor = colorMap[w.window] || '#34d399';
+          const dotColor = colorMap[w.window] || colorMap.fallback;
           const val = quotaShowLeft ? w.left : w.used;
           return `<span class="qc-leg-item"><span class="qc-leg-dot" style="background:${dotColor}"></span>${escapeHtml(w.shortLabel)} ${quotaShowLeft ? '余' : '用'} ${val}%</span>`;
         })
@@ -1554,13 +1577,19 @@ function setupAutoRefresh() {
 function init() {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.nav-tab').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.nav-tab').forEach((b) => {
+        b.classList.remove('active');
+        b.removeAttribute('data-pressed');
+        b.setAttribute('aria-selected', 'false');
+      });
       document.querySelectorAll('.view-panel').forEach((p) => {
         p.classList.remove('active');
         p.hidden = true;
       });
 
       btn.classList.add('active');
+      btn.setAttribute('data-pressed', '');
+      btn.setAttribute('aria-selected', 'true');
       const targetId = btn.getAttribute('data-tab');
       currentTab = targetId;
       const pane = $(targetId);
@@ -1570,6 +1599,12 @@ function init() {
       refreshAll(false);
     });
   });
+
+  if (window.__agy2Theme && typeof window.__agy2Theme.onChange === 'function') {
+    window.__agy2Theme.onChange(() => {
+      if (lastQuotaData) applyQuotaPayload(lastQuotaData);
+    });
+  }
 
   $('btn-refresh').addEventListener('click', () => {
     refreshAll(true);
