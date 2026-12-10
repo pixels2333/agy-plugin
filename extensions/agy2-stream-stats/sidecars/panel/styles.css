@@ -1599,3 +1599,154 @@ body {
   .quota-win-grid,
   .quota-latest-grid { grid-template-columns: 1fr; }
 }
+
+/* ==================== Subagent Scope & Breakdown ==================== */
+
+.agent-parent-banner,
+.agent-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-subtle);
+}
+
+.agent-parent-text {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-scope-pills {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tok-agent-split {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background-color: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+}
+
+.tok-agent-split-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tok-agent-split-bar {
+  height: 5px;
+}
+
+.agent-row {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background-color: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.agent-row:hover {
+  border-color: var(--border-color);
+  background-color: var(--hover-bg);
+}
+
+.agent-row.active {
+  border-color: color-mix(in srgb, var(--primary-color) 65%, var(--border-color));
+  background-color: color-mix(in srgb, var(--primary-color) 8%, var(--surface-recessed));
+}
+
+.agent-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.agent-row-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-kind-pill {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 9999px;
+  background-color: var(--secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.agent-kind-pill.main {
+  color: var(--primary-color);
+  border-color: color-mix(in srgb, var(--primary-color) 40%, var(--border-subtle));
+}
+
+.agent-kind-pill.swarm {
+  color: var(--tone-4);
+  border-color: color-mix(in srgb, var(--tone-4) 40%, var(--border-subtle));
+}
+
+.agent-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--status-ok);
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-ok) 25%, transparent);
+}
+
+.agents-expand-btn {
+  width: 100%;
+  margin-top: 6px;
+  height: 26px;
+}
+
+.call-agent-tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 0 4px;
+  margin-right: 4px;
+  border-radius: 4px;
+  background-color: var(--secondary);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}

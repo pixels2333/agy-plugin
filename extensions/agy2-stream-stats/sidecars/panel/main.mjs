@@ -407,22 +407,92 @@ app.api('/api/status', async () => {
   };
 }, 'GET');
 
-// GET /api/conversations: 列出近期活跃会话列表以支持切换分析
+function isSubagentSummary(id, info) {
+  const tm = info?.trajectoryMetadata || {};
+  return Boolean(
+    tm.parentConversationId ||
+      tm.subagentSpec ||
+      (tm.nestingDepth && tm.nestingDepth > 0) ||
+      (tm.rootConversationId && tm.rootConversationId !== id)
+  );
+}
+
+function buildTrajectoryHierarchy(summaries = {}) {
+  const childrenByParent = new Map();
+  const rootById = new Map();
+
+  for (const [id, info] of Object.entries(summaries)) {
+    const tm = info?.trajectoryMetadata || {};
+    const parentId = tm.parentConversationId || '';
+    if (parentId && parentId !== id) {
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, new Set());
+      childrenByParent.get(parentId).add(id);
+    }
+    if (tm.rootConversationId) {
+      rootById.set(id, tm.rootConversationId);
+    }
+  }
+
+  // Fallback: walk parent chains to determine root for any node lacking rootConversationId
+  const resolveRootId = (id) => {
+    if (rootById.has(id)) return rootById.get(id);
+    const seen = new Set([id]);
+    let curr = id;
+    while (curr) {
+      const p = summaries[curr]?.trajectoryMetadata?.parentConversationId;
+      if (!p || seen.has(p) || !summaries[p]) break;
+      seen.add(p);
+      curr = p;
+    }
+    return curr;
+  };
+
+  const descendantCountByRoot = new Map();
+  const latestModByRoot = new Map();
+
+  for (const [id, info] of Object.entries(summaries)) {
+    const rootId = resolveRootId(id);
+    const modMs = parseIsoMs(info?.lastModifiedTime) || parseIsoMs(info?.createdTime) || 0;
+    const prevMod = latestModByRoot.get(rootId) || 0;
+    if (modMs > prevMod) latestModByRoot.set(rootId, modMs);
+
+    if (id !== rootId || isSubagentSummary(id, info)) {
+      if (rootId && rootId !== id) {
+        descendantCountByRoot.set(rootId, (descendantCountByRoot.get(rootId) || 0) + 1);
+      }
+    }
+  }
+
+  return { childrenByParent, descendantCountByRoot, latestModByRoot };
+}
+
+// GET /api/conversations: 列出近期活跃主会话列表（聚合子代理数量，避免子代理哈希占满下拉框）
 app.api('/api/conversations', async () => {
   try {
     const raw = await callRpc('GetAllCascadeTrajectories', {});
     const summaries = raw.trajectorySummaries || {};
+    const { descendantCountByRoot, latestModByRoot } = buildTrajectoryHierarchy(summaries);
+
     const items = Object.entries(summaries)
-      .map(([id, info]) => ({
-        id,
-        title: info?.annotations?.title || info?.summary || id.slice(0, 8),
-        stepCount: Number(info?.stepCount) || 0,
-        status: info?.status || '',
-        createdTime: info?.createdTime || null,
-        lastModifiedTime: info?.lastModifiedTime || info?.createdTime || null,
-      }))
-      .sort((a, b) => (parseIsoMs(b.lastModifiedTime) || 0) - (parseIsoMs(a.lastModifiedTime) || 0))
-      .slice(0, 30);
+      .filter(([id, info]) => !isSubagentSummary(id, info))
+      .map(([id, info]) => {
+        const selfModMs = parseIsoMs(info?.lastModifiedTime) || parseIsoMs(info?.createdTime) || 0;
+        const effectiveModMs = Math.max(selfModMs, latestModByRoot.get(id) || 0);
+        return {
+          id,
+          title: info?.annotations?.title || info?.summary || id.slice(0, 8),
+          stepCount: Number(info?.stepCount) || 0,
+          subagentCount: descendantCountByRoot.get(id) || 0,
+          status: info?.status || '',
+          createdTime: info?.createdTime || null,
+          lastModifiedTime: effectiveModMs > 0 ? new Date(effectiveModMs).toISOString() : info?.lastModifiedTime || null,
+          _sortMs: effectiveModMs,
+        };
+      })
+      .sort((a, b) => b._sortMs - a._sortMs)
+      .slice(0, 30)
+      .map(({ _sortMs, ...rest }) => rest);
+
     return { success: true, conversations: items };
   } catch (err) {
     return { success: false, error: err.message, conversations: [] };
@@ -1539,345 +1609,914 @@ app.api('/api/quota/sample', async () => {
   }
 }, 'POST');
 
+// ---------------------------------------------------------------------------
+// Conversation & Subagent Trajectory Analysis
+// ---------------------------------------------------------------------------
+
+const SUBAGENT_CACHE_MAX = 300;
+const subagentAnalysisCache = new Map();
+
+function extractSubagentRefsFromTrajectory(traj) {
+  const refs = new Map();
+  const steps = traj?.steps || [];
+
+  const mergeRef = (id, patch) => {
+    if (!id || typeof id !== 'string') return;
+    const prev = refs.get(id) || { id, role: '', typeName: '', source: '', modelHint: '' };
+    refs.set(id, {
+      id,
+      role: prev.role || patch.role || '',
+      typeName: prev.typeName || patch.typeName || '',
+      source: prev.source || patch.source || '',
+      modelHint: prev.modelHint || patch.modelHint || '',
+    });
+  };
+
+  for (const st of steps) {
+    if (st?.invokeSubagent) {
+      const subs = Array.isArray(st.invokeSubagent.subagents) ? st.invokeSubagent.subagents : [];
+      const results = Array.isArray(st.invokeSubagent.results) ? st.invokeSubagent.results : [];
+      for (let i = 0; i < results.length; i++) {
+        const cid = results[i]?.conversationId;
+        if (cid) {
+          mergeRef(cid, {
+            role: subs[i]?.role || '',
+            typeName: subs[i]?.typeName || '',
+            source: 'invoke_subagent',
+            modelHint: subs[i]?.model || '',
+          });
+        }
+      }
+    }
+
+    if (st?.metadata?.toolCall?.name === 'swarm' && st?.generic?.result) {
+      const blocks = st.generic.result?.stepRenderInfo?.contentBlocks;
+      if (Array.isArray(blocks)) {
+        for (const b of blocks) {
+          if (b?.agent?.conversationId) {
+            mergeRef(b.agent.conversationId, {
+              role: b.agent.title || '',
+              typeName: 'worker',
+              source: 'swarm',
+              modelHint: b.agent.subtitle || '',
+            });
+          }
+        }
+      }
+      const rawJson = st.generic.result?.result;
+      if (typeof rawJson === 'string' && rawJson.includes('conversation_id')) {
+        try {
+          const parsed = JSON.parse(rawJson);
+          if (parsed?.conversation_id) {
+            mergeRef(parsed.conversation_id, {
+              role: parsed.name || '',
+              typeName: 'worker',
+              source: 'swarm',
+              modelHint: parsed.model_display_name || parsed.model || '',
+            });
+          }
+          if (Array.isArray(parsed?.workers)) {
+            for (const w of parsed.workers) {
+              if (w?.conversation_id) {
+                mergeRef(w.conversation_id, {
+                  role: w.name || '',
+                  typeName: 'worker',
+                  source: 'swarm',
+                  modelHint: w.model_display_name || w.model || '',
+                });
+              }
+            }
+          }
+        } catch {}
+      }
+    }
+  }
+
+  return refs;
+}
+
+function getTrajectoryDisplayMeta(id, summaryInfo, trajMeta, fallbackRef, isMain = false) {
+  if (isMain) {
+    return {
+      name: '主代理',
+      role: summaryInfo?.annotations?.title || summaryInfo?.summary || '主代理',
+      typeName: 'main',
+      kind: 'main',
+      depth: 0,
+      status: summaryInfo?.status || '',
+      killed: Boolean(summaryInfo?.killed),
+      createdAt: trajMeta?.createdAt || summaryInfo?.createdTime || null,
+      lastModifiedAt: summaryInfo?.lastModifiedTime || summaryInfo?.createdTime || null,
+    };
+  }
+
+  const tm = summaryInfo?.trajectoryMetadata || trajMeta || {};
+  const spec = tm.subagentSpec || {};
+  const scriptName = tm.agentScript?.name || '';
+  const role = spec.role || fallbackRef?.role || '';
+  const typeName = spec.typeName || fallbackRef?.typeName || '';
+  const isSwarm =
+    typeName === 'worker' ||
+    fallbackRef?.source === 'swarm' ||
+    (Boolean(scriptName) && scriptName !== 'self');
+
+  let name = '';
+  if (isSwarm && scriptName) {
+    name = scriptName;
+  } else if (role) {
+    name = role;
+  } else if (typeName) {
+    name = typeName;
+  } else {
+    name = summaryInfo?.annotations?.title || summaryInfo?.summary || id.slice(0, 8);
+  }
+
+  return {
+    name,
+    role: role || name,
+    typeName: typeName || (isSwarm ? 'worker' : 'subagent'),
+    kind: isSwarm ? 'swarm' : 'subagent',
+    depth: Number(tm.nestingDepth) || 1,
+    status: summaryInfo?.status || '',
+    killed: Boolean(summaryInfo?.killed),
+    modelHint: fallbackRef?.modelHint || spec.model || '',
+    createdAt: tm.createdAt || trajMeta?.createdAt || summaryInfo?.createdTime || null,
+    lastModifiedAt: summaryInfo?.lastModifiedTime || summaryInfo?.createdTime || null,
+  };
+}
+
+function createEmptyRawAccumulators() {
+  return {
+    input: 0,
+    cache: 0,
+    output: 0,
+    responseOutput: 0,
+    thinking: 0,
+    calls: 0,
+    retries: 0,
+    costUsd: 0,
+    stepsCount: 0,
+    toolCalls: 0,
+    userTurns: 0,
+    plannerSteps: 0,
+    errorSteps: 0,
+    runningSteps: 0,
+    minStepMs: null,
+    maxStepMs: null,
+    ttfts: [],
+    streamSecs: [],
+    totalLatSecs: [],
+    validStreamTpsList: [],
+    steadyStreamTpsList: [],
+    validStreamOutSum: 0,
+    validStreamSecSum: 0,
+    e2eOutSum: 0,
+    e2eElapsedSum: 0,
+    lastTtft: null,
+    lastTps: null,
+    lastCallTs: 0,
+    modelDetailsRaw: {},
+    toolMap: new Map(),
+    recentCalls: [],
+  };
+}
+
+function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
+  const traj = raw?.trajectory || {};
+  const gens = traj.generatorMetadata || [];
+  const steps = traj.steps || [];
+  const acc = createEmptyRawAccumulators();
+
+  let ctxUsed = 0;
+  let ctxMax = 0;
+  let ctxPeak = 0;
+  let latestBreakdown = null;
+  const fallbackTs = parseIsoMs(traj.metadata?.createdAt) || 0;
+
+  for (const gen of gens) {
+    const cm = gen.chatModel || {};
+    const u = cm.usage || {};
+    if (!u.inputTokens && !u.outputTokens && !u.cacheReadTokens) continue;
+
+    acc.calls++;
+    const inTok = Number(u.inputTokens) || 0;
+    const cacheTok = Number(u.cacheReadTokens) || 0;
+    const outTok = Number(u.outputTokens) || 0;
+    const thinkTok = Number(u.thinkingOutputTokens) || 0;
+    const respTok =
+      u.responseOutputTokens != null
+        ? Number(u.responseOutputTokens) || 0
+        : Math.max(0, outTok - thinkTok);
+
+    acc.input += inTok;
+    acc.cache += cacheTok;
+    acc.output += outTok;
+    acc.responseOutput += respTok;
+    acc.thinking += thinkTok;
+
+    const callRetries =
+      Array.isArray(cm.retryInfos) && cm.retryInfos.length > 1 ? cm.retryInfos.length - 1 : 0;
+    acc.retries += callRetries;
+
+    const stepIdx = gen.stepIndices?.[0] ?? 0;
+    const refStep = steps[stepIdx] || steps[Math.max(0, stepIdx - 1)];
+    const callTs =
+      parseIsoMs(refStep?.metadata?.createdAt) ??
+      parseIsoMs(refStep?.metadata?.startedAt) ??
+      fallbackTs;
+
+    const ttftSec = parseSeconds(cm.timeToFirstToken);
+    if (ttftSec != null) {
+      acc.ttfts.push(ttftSec);
+      acc.lastTtft = ttftSec;
+    }
+
+    const streamSec = parseSeconds(cm.streamingDuration);
+    let callTps = null;
+    let tpsBuffered = false;
+    let isValidStream = false;
+    if (streamSec != null && streamSec > 0) {
+      acc.streamSecs.push(streamSec);
+      const totalElapsed = ttftSec != null ? ttftSec + streamSec : streamSec;
+      if (ttftSec != null) acc.totalLatSecs.push(totalElapsed);
+      if (outTok > 0) {
+        acc.e2eOutSum += outTok;
+        acc.e2eElapsedSum += totalElapsed;
+        const rawStreamTps = outTok / streamSec;
+        // 过滤服务端缓冲/工具调用瞬时刷盘导致的虚高流式 TPS（例如 ttft=28s, stream=0.7s, out=7753）
+        const looksBuffered =
+          streamSec < 0.5 ||
+          rawStreamTps > 800 ||
+          (ttftSec != null && rawStreamTps > 450 && streamSec < ttftSec * 0.2);
+
+        if (!looksBuffered) {
+          isValidStream = true;
+          callTps = Number(rawStreamTps.toFixed(1));
+          acc.validStreamOutSum += outTok;
+          acc.validStreamSecSum += streamSec;
+          acc.validStreamTpsList.push(callTps);
+          if (streamSec >= 1.0 && outTok >= 50) {
+            acc.steadyStreamTpsList.push(callTps);
+          }
+          acc.lastTps = callTps;
+        } else if (totalElapsed > 0) {
+          tpsBuffered = true;
+          callTps = Number((outTok / totalElapsed).toFixed(1));
+          acc.lastTps = callTps;
+        }
+      }
+    }
+    if (callTs >= acc.lastCallTs) acc.lastCallTs = callTs;
+
+    const rawModelId = cm.model || u.model || cm.responseModel || '';
+    const modelName = resolveModelLabel(cm.model || u.model, cm.responseModel, modelMap);
+    const poolKey = classifyPoolKey(rawModelId || modelName);
+    const pricing = resolveModelPricing(rawModelId, cm.responseModel, modelName, poolKey);
+    const callCostUsd =
+      (inTok * pricing.input + cacheTok * pricing.cacheRead + outTok * pricing.output) / 1e6;
+    acc.costUsd += callCostUsd;
+
+    const callSum = inTok + cacheTok + outTok;
+    if (!acc.modelDetailsRaw[modelName]) {
+      acc.modelDetailsRaw[modelName] = {
+        calls: 0,
+        input: 0,
+        cache: 0,
+        output: 0,
+        responseOutput: 0,
+        thinking: 0,
+        total: 0,
+        costUsd: 0,
+        _streamOut: 0,
+        _streamSec: 0,
+      };
+    }
+    const md = acc.modelDetailsRaw[modelName];
+    md.calls += 1;
+    md.input += inTok;
+    md.cache += cacheTok;
+    md.output += outTok;
+    md.responseOutput += respTok;
+    md.thinking += thinkTok;
+    md.total += callSum;
+    md.costUsd += callCostUsd;
+    if (isValidStream) {
+      md._streamOut += outTok;
+      md._streamSec += streamSec;
+    }
+
+    const cwm = cm.chatStartMetadata?.contextWindowMetadata || {};
+    const cu = Number(cwm.estimatedTokensUsed) || 0;
+    const cx = Number(cwm.maxContextTokens) || 0;
+    if (cu > 0) {
+      ctxUsed = cu;
+      if (cu > ctxPeak) ctxPeak = cu;
+    }
+    if (cx > 0) ctxMax = cx;
+    if (cwm.tokenBreakdown?.groups) {
+      latestBreakdown = cwm.tokenBreakdown;
+    }
+
+    acc.recentCalls.push({
+      model: modelName,
+      input: inTok,
+      cache: cacheTok,
+      output: outTok,
+      responseOutput: respTok,
+      thinking: thinkTok,
+      ttftMs: ttftSec != null ? Math.round(ttftSec * 1000) : null,
+      streamMs: streamSec != null ? Math.round(streamSec * 1000) : null,
+      tps: callTps,
+      tpsBuffered,
+      retries: callRetries,
+      ts: callTs,
+      agentId: conversationId,
+      agentName: agentMeta.name || '主代理',
+      isSubagent: Boolean(agentMeta.isSubagent),
+    });
+  }
+
+  acc.stepsCount = raw?.numTotalSteps != null ? Number(raw.numTotalSteps) || steps.length : steps.length;
+  acc.minStepMs = parseIsoMs(traj.metadata?.createdAt);
+  acc.maxStepMs = acc.minStepMs;
+
+  const recordTool = (name, durMs, isErr) => {
+    if (!name) return;
+    acc.toolCalls++;
+    if (!acc.toolMap.has(name)) {
+      acc.toolMap.set(name, { name, count: 0, errors: 0, totalMs: 0, timedCount: 0 });
+    }
+    const entry = acc.toolMap.get(name);
+    entry.count += 1;
+    if (isErr) entry.errors += 1;
+    if (durMs != null && durMs >= 0) {
+      entry.totalMs += durMs;
+      entry.timedCount += 1;
+    }
+  };
+
+  for (const st of steps) {
+    if (st.type === 'CORTEX_STEP_TYPE_USER_INPUT') acc.userTurns++;
+    else if (st.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') acc.plannerSteps++;
+
+    const isErr = st.status === 'CORTEX_STEP_STATUS_ERROR' || st.status === 'CORTEX_STEP_STATUS_FAILED';
+    if (isErr) acc.errorSteps++;
+    if (st.status === 'CORTEX_STEP_STATUS_RUNNING') acc.runningSteps++;
+
+    const md = st.metadata || {};
+    const cMs = parseIsoMs(md.createdAt);
+    const sMs = parseIsoMs(md.startedAt);
+    const eMs = parseIsoMs(md.completedAt);
+    for (const ts of [cMs, sMs, eMs]) {
+      if (ts != null) {
+        if (acc.minStepMs == null || ts < acc.minStepMs) acc.minStepMs = ts;
+        if (acc.maxStepMs == null || ts > acc.maxStepMs) acc.maxStepMs = ts;
+      }
+    }
+
+    if (md.toolCall?.name) {
+      const durMs = sMs != null && eMs != null ? eMs - sMs : null;
+      recordTool(md.toolCall.name, durMs, isErr);
+    } else if (Array.isArray(md.toolCalls)) {
+      for (const tc of md.toolCalls) {
+        recordTool(tc?.name || 'unknown', null, isErr);
+      }
+    }
+  }
+
+  let contextBreakdown = null;
+  if (latestBreakdown?.groups) {
+    contextBreakdown = {
+      totalTokens: Number(latestBreakdown.totalTokens) || ctxUsed,
+      groups: latestBreakdown.groups.map((g) => ({
+        name: g.name,
+        type: g.type,
+        numTokens: Number(g.numTokens) || 0,
+        children: Array.isArray(g.children)
+          ? [...g.children]
+              .map((ch) => ({ name: ch.name, numTokens: Number(ch.numTokens) || 0 }))
+              .sort((a, b) => b.numTokens - a.numTokens)
+              .slice(0, 6)
+          : [],
+      })),
+    };
+  }
+
+  const contextPercent = ctxMax > 0 ? Number(((ctxUsed / ctxMax) * 100).toFixed(1)) : 0;
+
+  return {
+    id: conversationId,
+    acc,
+    context: {
+      used: ctxUsed,
+      max: ctxMax,
+      peak: ctxPeak,
+      percent: contextPercent,
+      agentId: conversationId,
+      agentName: agentMeta.name || '主代理',
+    },
+    contextBreakdown,
+  };
+}
+
+function finalizeStatsView(acc, context, contextBreakdown) {
+  const models = {};
+  const modelDetails = {};
+  for (const [mName, rawMd] of Object.entries(acc.modelDetailsRaw)) {
+    models[mName] = rawMd.total;
+    modelDetails[mName] = {
+      calls: rawMd.calls,
+      input: rawMd.input,
+      cache: rawMd.cache,
+      output: rawMd.output,
+      responseOutput: rawMd.responseOutput,
+      thinking: rawMd.thinking,
+      total: rawMd.total,
+      costUsd: Number(rawMd.costUsd.toFixed(4)),
+      tpsAvg:
+        rawMd._streamSec > 0 && rawMd._streamOut > 0
+          ? Number((rawMd._streamOut / rawMd._streamSec).toFixed(1))
+          : null,
+    };
+  }
+
+  const toolBreakdown = Array.from(acc.toolMap.values())
+    .map((t) => ({
+      name: t.name,
+      count: t.count,
+      errors: t.errors,
+      totalMs: Math.round(t.totalMs),
+      avgMs: t.timedCount > 0 ? Math.round(t.totalMs / t.timedCount) : null,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const sorted = [...acc.ttfts].sort((a, b) => a - b);
+  const at = (arr, p) =>
+    arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : null;
+  const avgOf = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+
+  const avgTtft = avgOf(sorted);
+  const avgStream = avgOf(acc.streamSecs);
+  const totalStreamSec = acc.streamSecs.reduce((a, b) => a + b, 0);
+  const avgTotalLat = avgOf(acc.totalLatSecs);
+  const avgTps =
+    acc.validStreamSecSum > 0 && acc.validStreamOutSum > 0
+      ? acc.validStreamOutSum / acc.validStreamSecSum
+      : acc.e2eElapsedSum > 0 && acc.e2eOutSum > 0
+        ? acc.e2eOutSum / acc.e2eElapsedSum
+        : null;
+  const peakSource = acc.steadyStreamTpsList.length ? acc.steadyStreamTpsList : acc.validStreamTpsList;
+  const peakTps = peakSource.length ? Math.max(...peakSource) : avgTps;
+
+  const totalTokens = acc.input + acc.cache + acc.output;
+  const durationSec =
+    acc.minStepMs != null && acc.maxStepMs != null && acc.maxStepMs >= acc.minStepMs
+      ? Math.round((acc.maxStepMs - acc.minStepMs) / 1000)
+      : null;
+
+  const recentCalls = [...acc.recentCalls]
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0))
+    .slice(0, 12);
+
+  return {
+    callsCount: acc.calls,
+    stepsCount: acc.stepsCount,
+    toolCallsCount: acc.toolCalls,
+    costUsd: Number(acc.costUsd.toFixed(4)),
+    tokens: {
+      input: acc.input,
+      cache: acc.cache,
+      output: acc.output,
+      responseOutput: acc.responseOutput,
+      thinking: acc.thinking,
+      total: totalTokens,
+    },
+    context,
+    contextBreakdown,
+    latency: {
+      lastMs: acc.lastTtft != null ? Math.round(acc.lastTtft * 1000) : null,
+      p50Ms: at(sorted, 0.5) != null ? Math.round(at(sorted, 0.5) * 1000) : null,
+      p90Ms: at(sorted, 0.9) != null ? Math.round(at(sorted, 0.9) * 1000) : null,
+      avgMs: avgTtft != null ? Math.round(avgTtft * 1000) : null,
+      samples: sorted.length,
+      streamAvgMs: avgStream != null ? Math.round(avgStream * 1000) : null,
+      totalStreamSec: Number(totalStreamSec.toFixed(1)),
+      totalLatencyAvgMs: avgTotalLat != null ? Math.round(avgTotalLat * 1000) : null,
+      tpsLast: acc.lastTps,
+      tpsAvg: avgTps != null ? Number(avgTps.toFixed(1)) : null,
+      tpsPeak: peakTps != null ? Number(peakTps.toFixed(1)) : null,
+    },
+    activity: {
+      userTurns: acc.userTurns,
+      plannerSteps: acc.plannerSteps,
+      errorSteps: acc.errorSteps,
+      runningSteps: acc.runningSteps,
+      retries: acc.retries,
+      durationSec,
+      thinkingRatio: acc.output > 0 ? Number(((acc.thinking / acc.output) * 100).toFixed(1)) : 0,
+      avgTokensPerCall: acc.calls > 0 ? Math.round(totalTokens / acc.calls) : 0,
+    },
+    models,
+    modelDetails,
+    toolBreakdown,
+    recentCalls,
+  };
+}
+
+function mergeAccumulators(analyses) {
+  const combined = createEmptyRawAccumulators();
+  let latestCallTs = -1;
+
+  for (const item of analyses) {
+    const a = item.acc;
+    combined.input += a.input;
+    combined.cache += a.cache;
+    combined.output += a.output;
+    combined.responseOutput += a.responseOutput;
+    combined.thinking += a.thinking;
+    combined.calls += a.calls;
+    combined.retries += a.retries;
+    combined.costUsd += a.costUsd;
+    combined.stepsCount += a.stepsCount;
+    combined.toolCalls += a.toolCalls;
+    combined.userTurns += a.userTurns;
+    combined.plannerSteps += a.plannerSteps;
+    combined.errorSteps += a.errorSteps;
+    combined.runningSteps += a.runningSteps;
+
+    if (a.minStepMs != null && (combined.minStepMs == null || a.minStepMs < combined.minStepMs)) {
+      combined.minStepMs = a.minStepMs;
+    }
+    if (a.maxStepMs != null && (combined.maxStepMs == null || a.maxStepMs > combined.maxStepMs)) {
+      combined.maxStepMs = a.maxStepMs;
+    }
+
+    for (const v of a.ttfts) combined.ttfts.push(v);
+    for (const v of a.streamSecs) combined.streamSecs.push(v);
+    for (const v of a.totalLatSecs) combined.totalLatSecs.push(v);
+    for (const v of a.validStreamTpsList) combined.validStreamTpsList.push(v);
+    for (const v of a.steadyStreamTpsList) combined.steadyStreamTpsList.push(v);
+    combined.validStreamOutSum += a.validStreamOutSum;
+    combined.validStreamSecSum += a.validStreamSecSum;
+    combined.e2eOutSum += a.e2eOutSum;
+    combined.e2eElapsedSum += a.e2eElapsedSum;
+
+    if (a.lastCallTs >= latestCallTs && (a.lastTtft != null || a.lastTps != null)) {
+      latestCallTs = a.lastCallTs;
+      if (a.lastTtft != null) combined.lastTtft = a.lastTtft;
+      if (a.lastTps != null) combined.lastTps = a.lastTps;
+    }
+
+    for (const [mName, rawMd] of Object.entries(a.modelDetailsRaw)) {
+      if (!combined.modelDetailsRaw[mName]) {
+        combined.modelDetailsRaw[mName] = { ...rawMd };
+      } else {
+        const dst = combined.modelDetailsRaw[mName];
+        dst.calls += rawMd.calls;
+        dst.input += rawMd.input;
+        dst.cache += rawMd.cache;
+        dst.output += rawMd.output;
+        dst.responseOutput += rawMd.responseOutput;
+        dst.thinking += rawMd.thinking;
+        dst.total += rawMd.total;
+        dst.costUsd += rawMd.costUsd;
+        dst._streamOut += rawMd._streamOut;
+        dst._streamSec += rawMd._streamSec;
+      }
+    }
+
+    for (const [tName, tEntry] of a.toolMap.entries()) {
+      if (!combined.toolMap.has(tName)) {
+        combined.toolMap.set(tName, { ...tEntry });
+      } else {
+        const dst = combined.toolMap.get(tName);
+        dst.count += tEntry.count;
+        dst.errors += tEntry.errors;
+        dst.totalMs += tEntry.totalMs;
+        dst.timedCount += tEntry.timedCount;
+      }
+    }
+
+    // Preserve most recent calls per agent to keep sort fast
+    const tail = a.recentCalls.slice(-12);
+    for (const rc of tail) combined.recentCalls.push(rc);
+  }
+
+  return combined;
+}
+
+function getSubagentCacheSig(summaryInfo, modelMap) {
+  if (!summaryInfo) return null;
+  if (summaryInfo.status === 'CASCADE_RUN_STATUS_RUNNING') return null;
+  const mapVer = Object.keys(modelMap).length;
+  return `${summaryInfo.lastModifiedTime || ''}|${summaryInfo.stepCount || 0}|${summaryInfo.status || ''}|${Boolean(summaryInfo.killed)}|m${mapVer}`;
+}
+
+function setSubagentCache(id, entry) {
+  if (subagentAnalysisCache.has(id)) subagentAnalysisCache.delete(id);
+  subagentAnalysisCache.set(id, entry);
+  if (subagentAnalysisCache.size > SUBAGENT_CACHE_MAX) {
+    const oldestKey = subagentAnalysisCache.keys().next().value;
+    if (oldestKey) subagentAnalysisCache.delete(oldestKey);
+  }
+}
+
+async function collectDescendantAnalyses(rootId, rootRaw, summaries, modelMap) {
+  const { childrenByParent } = buildTrajectoryHierarchy(summaries);
+  const visited = new Set([rootId]);
+  const metaMap = new Map();
+  const depthMap = new Map();
+  const parentMap = new Map();
+  const queue = [];
+
+  const enqueueChildren = (parentId, traj, parentDepth) => {
+    const stepRefs = extractSubagentRefsFromTrajectory(traj);
+    const summaryChildren = childrenByParent.get(parentId) || new Set();
+    const allChildIds = new Set([...summaryChildren, ...stepRefs.keys()]);
+    for (const cid of allChildIds) {
+      if (visited.has(cid) || visited.size >= 81) continue;
+      visited.add(cid);
+      depthMap.set(cid, parentDepth + 1);
+      parentMap.set(cid, parentId);
+      if (stepRefs.has(cid)) metaMap.set(cid, stepRefs.get(cid));
+      queue.push(cid);
+    }
+  };
+
+  enqueueChildren(rootId, rootRaw?.trajectory, 0);
+
+  const descendants = [];
+  const BATCH_SIZE = 10;
+
+  while (queue.length > 0) {
+    const batchIds = queue.splice(0, BATCH_SIZE);
+    const toFetch = [];
+
+    for (const cid of batchIds) {
+      const sInfo = summaries[cid];
+      const sig = getSubagentCacheSig(sInfo, modelMap);
+      const cached = subagentAnalysisCache.get(cid);
+      const archivedFresh =
+        !sInfo &&
+        cached &&
+        cached.sig === 'archived' &&
+        Date.now() - cached.cachedAt < 5 * 60 * 1000;
+
+      if (cached && ((sig && cached.sig === sig) || archivedFresh)) {
+        descendants.push(cached.result);
+        for (const subRef of cached.childRefs || []) {
+          if (!visited.has(subRef.id) && visited.size < 81) {
+            visited.add(subRef.id);
+            depthMap.set(subRef.id, (depthMap.get(cid) || 1) + 1);
+            parentMap.set(subRef.id, cid);
+            metaMap.set(subRef.id, subRef);
+            queue.push(subRef.id);
+          }
+        }
+        const summaryChildren = childrenByParent.get(cid);
+        if (summaryChildren) {
+          for (const subId of summaryChildren) {
+            if (!visited.has(subId) && visited.size < 81) {
+              visited.add(subId);
+              depthMap.set(subId, (depthMap.get(cid) || 1) + 1);
+              parentMap.set(subId, cid);
+              queue.push(subId);
+            }
+          }
+        }
+      } else {
+        toFetch.push(cid);
+      }
+    }
+
+    if (toFetch.length > 0) {
+      const fetched = await Promise.all(
+        toFetch.map((cid) => callRpc('GetCascadeTrajectory', { cascade_id: cid }).catch(() => null))
+      );
+      for (let i = 0; i < toFetch.length; i++) {
+        const cid = toFetch[i];
+        const raw = fetched[i];
+        if (!raw?.trajectory) continue;
+
+        const sInfo = summaries[cid];
+        const fallbackRef = metaMap.get(cid);
+        const dispMeta = getTrajectoryDisplayMeta(cid, sInfo, raw.trajectory.metadata, fallbackRef, false);
+        dispMeta.depth = depthMap.get(cid) || dispMeta.depth || 1;
+        dispMeta.parentId = raw.trajectory.metadata?.parentConversationId || parentMap.get(cid) || rootId;
+        dispMeta.isSubagent = true;
+
+        const analysis = analyzeTrajectory(cid, raw, modelMap, dispMeta);
+        analysis.meta = dispMeta;
+        descendants.push(analysis);
+
+        const childRefsMap = extractSubagentRefsFromTrajectory(raw.trajectory);
+        enqueueChildren(cid, raw.trajectory, dispMeta.depth);
+
+        const sig = getSubagentCacheSig(sInfo, modelMap);
+        if (sig) {
+          setSubagentCache(cid, {
+            sig,
+            cachedAt: Date.now(),
+            result: analysis,
+            childRefs: Array.from(childRefsMap.values()),
+          });
+        } else if (!sInfo) {
+          setSubagentCache(cid, {
+            sig: 'archived',
+            cachedAt: Date.now(),
+            result: analysis,
+            childRefs: Array.from(childRefsMap.values()),
+          });
+        }
+      }
+    }
+  }
+
+  return descendants;
+}
+
+function buildAgentSummaryEntry(analysis, meta, isMain) {
+  const a = analysis.acc;
+  const totalTokens = a.input + a.cache + a.output;
+  const modelEntries = Object.entries(a.modelDetailsRaw).sort((x, y) => y[1].total - x[1].total);
+  const topModel = modelEntries[0]?.[0] || meta.modelHint || '--';
+  const avgTps =
+    a.validStreamSecSum > 0 && a.validStreamOutSum > 0
+      ? Number((a.validStreamOutSum / a.validStreamSecSum).toFixed(1))
+      : null;
+  const durationSec =
+    a.minStepMs != null && a.maxStepMs != null && a.maxStepMs >= a.minStepMs
+      ? Math.round((a.maxStepMs - a.minStepMs) / 1000)
+      : null;
+
+  return {
+    id: analysis.id,
+    isMain,
+    parentId: meta.parentId || null,
+    depth: meta.depth || 0,
+    name: meta.name,
+    role: meta.role,
+    typeName: meta.typeName,
+    kind: meta.kind,
+    model: topModel,
+    status: meta.status || '',
+    killed: Boolean(meta.killed),
+    running: meta.status === 'CASCADE_RUN_STATUS_RUNNING' || a.runningSteps > 0,
+    callsCount: a.calls,
+    stepsCount: a.stepsCount,
+    toolCallsCount: a.toolCalls,
+    costUsd: Number(a.costUsd.toFixed(4)),
+    tokens: {
+      input: a.input,
+      cache: a.cache,
+      output: a.output,
+      responseOutput: a.responseOutput,
+      thinking: a.thinking,
+      total: totalTokens,
+    },
+    context: analysis.context,
+    tpsAvg: avgTps,
+    durationSec,
+    createdAt: meta.createdAt || null,
+    lastModifiedAt: meta.lastModifiedAt || null,
+  };
+}
+
 const handleConversation = async (data) => {
   const conversationId = data?.conversationId || data?.id;
   if (!conversationId) {
     return { success: false, error: '缺少 conversationId 参数' };
   }
+  const requestedScope = String(data?.scope || 'all').trim() || 'all';
 
   try {
-    const [raw, modelMap] = await Promise.all([
+    const [raw, allTraj, modelMap] = await Promise.all([
       callRpc('GetCascadeTrajectory', { cascade_id: conversationId }),
+      callRpc('GetAllCascadeTrajectories', {}).catch(() => ({})),
       getModelLabelMap(),
     ]);
-    const traj = raw.trajectory || {};
-    const gens = traj.generatorMetadata || [];
-    const steps = traj.steps || [];
 
-    let input = 0;
-    let cache = 0;
-    let output = 0;
-    let responseOutput = 0;
-    let thinking = 0;
-    let ctxUsed = 0;
-    let ctxMax = 0;
-    let ctxPeak = 0;
-    let calls = 0;
-    let retries = 0;
-    let latestBreakdown = null;
+    const summaries = allTraj?.trajectorySummaries || {};
+    const rootSummary = summaries[conversationId];
+    const mainMeta = getTrajectoryDisplayMeta(
+      conversationId,
+      rootSummary,
+      raw?.trajectory?.metadata,
+      null,
+      true
+    );
+    const mainAnalysis = analyzeTrajectory(conversationId, raw, modelMap, mainMeta);
 
-    const models = {};
-    const modelDetails = {};
-    const ttfts = [];
-    const streamSecs = [];
-    const totalLatSecs = [];
-    const validStreamTpsList = [];
-    const steadyStreamTpsList = [];
-    let validStreamOutSum = 0;
-    let validStreamSecSum = 0;
-    let e2eOutSum = 0;
-    let e2eElapsedSum = 0;
-    let lastTtft = null;
-    let lastTps = null;
-    const recentCalls = [];
-
-    for (const gen of gens) {
-      const cm = gen.chatModel || {};
-      const u = cm.usage || {};
-      if (!u.inputTokens && !u.outputTokens) continue;
-
-      calls++;
-      const inTok = Number(u.inputTokens) || 0;
-      const cacheTok = Number(u.cacheReadTokens) || 0;
-      const outTok = Number(u.outputTokens) || 0;
-      const thinkTok = Number(u.thinkingOutputTokens) || 0;
-      const respTok =
-        u.responseOutputTokens != null
-          ? Number(u.responseOutputTokens) || 0
-          : Math.max(0, outTok - thinkTok);
-
-      input += inTok;
-      cache += cacheTok;
-      output += outTok;
-      responseOutput += respTok;
-      thinking += thinkTok;
-
-      const callRetries = Array.isArray(cm.retryInfos) && cm.retryInfos.length > 1
-        ? cm.retryInfos.length - 1
-        : 0;
-      retries += callRetries;
-
-      const ttftSec = parseSeconds(cm.timeToFirstToken);
-      if (ttftSec != null) {
-        ttfts.push(ttftSec);
-        lastTtft = ttftSec;
-      }
-
-      const streamSec = parseSeconds(cm.streamingDuration);
-      let callTps = null;
-      let tpsBuffered = false;
-      let isValidStream = false;
-      if (streamSec != null && streamSec > 0) {
-        streamSecs.push(streamSec);
-        const totalElapsed = ttftSec != null ? ttftSec + streamSec : streamSec;
-        if (ttftSec != null) totalLatSecs.push(totalElapsed);
-        if (outTok > 0) {
-          e2eOutSum += outTok;
-          e2eElapsedSum += totalElapsed;
-          const rawStreamTps = outTok / streamSec;
-          // 过滤服务端缓冲/工具调用瞬时刷盘导致的虚高流式 TPS（例如 ttft=28s, stream=0.7s, out=7753）
-          const looksBuffered =
-            streamSec < 0.5 ||
-            rawStreamTps > 800 ||
-            (ttftSec != null && rawStreamTps > 450 && streamSec < ttftSec * 0.2);
-
-          if (!looksBuffered) {
-            isValidStream = true;
-            callTps = Number(rawStreamTps.toFixed(1));
-            validStreamOutSum += outTok;
-            validStreamSecSum += streamSec;
-            validStreamTpsList.push(callTps);
-            if (streamSec >= 1.0 && outTok >= 50) {
-              steadyStreamTpsList.push(callTps);
-            }
-            lastTps = callTps;
-          } else if (totalElapsed > 0) {
-            tpsBuffered = true;
-            callTps = Number((outTok / totalElapsed).toFixed(1));
-            lastTps = callTps;
-          }
-        }
-      }
-
-      const rawModelId = cm.model || u.model || cm.responseModel || '';
-      const modelName = resolveModelLabel(cm.model || u.model, cm.responseModel, modelMap);
-      const poolKey = classifyPoolKey(rawModelId || modelName);
-      const pricing = resolveModelPricing(rawModelId, cm.responseModel, modelName, poolKey);
-      const callCostUsd =
-        (inTok * pricing.input + cacheTok * pricing.cacheRead + outTok * pricing.output) / 1e6;
-
-      const callSum = inTok + cacheTok + outTok;
-      models[modelName] = (models[modelName] || 0) + callSum;
-      if (!modelDetails[modelName]) {
-        modelDetails[modelName] = {
-          calls: 0,
-          input: 0,
-          cache: 0,
-          output: 0,
-          responseOutput: 0,
-          thinking: 0,
-          total: 0,
-          costUsd: 0,
-          _streamOut: 0,
-          _streamSec: 0,
-        };
-      }
-      const md = modelDetails[modelName];
-      md.calls += 1;
-      md.input += inTok;
-      md.cache += cacheTok;
-      md.output += outTok;
-      md.responseOutput += respTok;
-      md.thinking += thinkTok;
-      md.total += callSum;
-      md.costUsd += callCostUsd;
-      if (isValidStream) {
-        md._streamOut += outTok;
-        md._streamSec += streamSec;
-      }
-
-      const cwm = cm.chatStartMetadata?.contextWindowMetadata || {};
-      const cu = Number(cwm.estimatedTokensUsed) || 0;
-      const cx = Number(cwm.maxContextTokens) || 0;
-      if (cu > 0) {
-        ctxUsed = cu;
-        if (cu > ctxPeak) ctxPeak = cu;
-      }
-      if (cx > 0) ctxMax = cx;
-      if (cwm.tokenBreakdown?.groups) {
-        latestBreakdown = cwm.tokenBreakdown;
-      }
-
-      recentCalls.push({
-        model: modelName,
-        input: inTok,
-        cache: cacheTok,
-        output: outTok,
-        responseOutput: respTok,
-        thinking: thinkTok,
-        ttftMs: ttftSec != null ? Math.round(ttftSec * 1000) : null,
-        streamMs: streamSec != null ? Math.round(streamSec * 1000) : null,
-        tps: callTps,
-        tpsBuffered,
-        retries: callRetries,
-      });
-    }
-
-    // 整理分模型明细（输出精确 costUsd 与各自有效流式 TPS）
-    for (const md of Object.values(modelDetails)) {
-      md.costUsd = Number(md.costUsd.toFixed(4));
-      md.tpsAvg = md._streamSec > 0 && md._streamOut > 0 ? Number((md._streamOut / md._streamSec).toFixed(1)) : null;
-      delete md._streamOut;
-      delete md._streamSec;
-    }
-
-    // 统计工具调用分布、耗时、用户轮次与错误步骤
-    let toolCalls = 0;
-    let userTurns = 0;
-    let plannerSteps = 0;
-    let errorSteps = 0;
-    let runningSteps = 0;
-    let minStepMs = parseIsoMs(traj.metadata?.createdAt);
-    let maxStepMs = minStepMs;
-    const toolMap = new Map();
-
-    const recordTool = (name, durMs, isErr) => {
-      if (!name) return;
-      toolCalls++;
-      if (!toolMap.has(name)) {
-        toolMap.set(name, { name, count: 0, errors: 0, totalMs: 0, timedCount: 0 });
-      }
-      const entry = toolMap.get(name);
-      entry.count += 1;
-      if (isErr) entry.errors += 1;
-      if (durMs != null && durMs >= 0) {
-        entry.totalMs += durMs;
-        entry.timedCount += 1;
-      }
-    };
-
-    for (const st of steps) {
-      if (st.type === 'CORTEX_STEP_TYPE_USER_INPUT') userTurns++;
-      else if (st.type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE') plannerSteps++;
-
-      const isErr = st.status === 'CORTEX_STEP_STATUS_ERROR' || st.status === 'CORTEX_STEP_STATUS_FAILED';
-      if (isErr) errorSteps++;
-      if (st.status === 'CORTEX_STEP_STATUS_RUNNING') runningSteps++;
-
-      const md = st.metadata || {};
-      const cMs = parseIsoMs(md.createdAt);
-      const sMs = parseIsoMs(md.startedAt);
-      const eMs = parseIsoMs(md.completedAt);
-      for (const ts of [cMs, sMs, eMs]) {
-        if (ts != null) {
-          if (minStepMs == null || ts < minStepMs) minStepMs = ts;
-          if (maxStepMs == null || ts > maxStepMs) maxStepMs = ts;
-        }
-      }
-
-      if (md.toolCall?.name) {
-        const durMs = sMs != null && eMs != null ? eMs - sMs : null;
-        recordTool(md.toolCall.name, durMs, isErr);
-      } else if (Array.isArray(md.toolCalls)) {
-        for (const tc of md.toolCalls) {
-          recordTool(tc?.name || 'unknown', null, isErr);
-        }
-      }
-    }
-
-    const toolBreakdown = Array.from(toolMap.values())
-      .map((t) => ({
-        name: t.name,
-        count: t.count,
-        errors: t.errors,
-        totalMs: Math.round(t.totalMs),
-        avgMs: t.timedCount > 0 ? Math.round(t.totalMs / t.timedCount) : null,
-      }))
-      .sort((a, b) => b.count - a.count);
-
-    // 上下文拆解
-    let contextBreakdown = null;
-    if (latestBreakdown?.groups) {
-      contextBreakdown = {
-        totalTokens: Number(latestBreakdown.totalTokens) || ctxUsed,
-        groups: latestBreakdown.groups.map((g) => ({
-          name: g.name,
-          type: g.type,
-          numTokens: Number(g.numTokens) || 0,
-          children: Array.isArray(g.children)
-            ? [...g.children]
-                .map((ch) => ({ name: ch.name, numTokens: Number(ch.numTokens) || 0 }))
-                .sort((a, b) => b.numTokens - a.numTokens)
-                .slice(0, 6)
-            : [],
-        })),
+    // Check if the inspected conversation itself is a child/subagent
+    const tm = rootSummary?.trajectoryMetadata || raw?.trajectory?.metadata || {};
+    let parentInfo = null;
+    if (tm.parentConversationId || (tm.rootConversationId && tm.rootConversationId !== conversationId)) {
+      const parentId = tm.parentConversationId || tm.rootConversationId;
+      const rootId = tm.rootConversationId || parentId;
+      const parentSummary = summaries[rootId] || summaries[parentId];
+      const selfMeta = getTrajectoryDisplayMeta(
+        conversationId,
+        rootSummary,
+        raw?.trajectory?.metadata,
+        null,
+        false
+      );
+      parentInfo = {
+        id: parentId,
+        rootId,
+        title: parentSummary?.annotations?.title || parentSummary?.summary || rootId.slice(0, 8),
+        selfName: selfMeta.name,
+        selfKind: selfMeta.kind,
       };
     }
 
-    // 计算 TTFT / 流式 / TPS 统计
-    const sorted = [...ttfts].sort((a, b) => a - b);
-    const at = (arr, p) =>
-      arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : null;
-    const avgOf = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
+    const descendants = await collectDescendantAnalyses(conversationId, raw, summaries, modelMap);
+    const hasSubagents = descendants.length > 0;
 
-    const avgTtft = avgOf(sorted);
-    const avgStream = avgOf(streamSecs);
-    const totalStreamSec = streamSecs.reduce((a, b) => a + b, 0);
-    const avgTotalLat = avgOf(totalLatSecs);
-    const avgTps =
-      validStreamSecSum > 0 && validStreamOutSum > 0
-        ? validStreamOutSum / validStreamSecSum
-        : e2eElapsedSum > 0 && e2eOutSum > 0
-          ? e2eOutSum / e2eElapsedSum
-          : null;
-    const peakSource = steadyStreamTpsList.length ? steadyStreamTpsList : validStreamTpsList;
-    const peakTps = peakSource.length ? Math.max(...peakSource) : avgTps;
+    const mainEntry = buildAgentSummaryEntry(mainAnalysis, mainMeta, true);
+    const subEntries = descendants
+      .map((d) => buildAgentSummaryEntry(d, d.meta, false))
+      .sort((a, b) => b.tokens.total - a.tokens.total || b.callsCount - a.callsCount);
 
-    const totalTokens = input + cache + output;
-    const contextPercent = ctxMax > 0 ? Number(((ctxUsed / ctxMax) * 100).toFixed(1)) : 0;
-    const durationSec =
-      minStepMs != null && maxStepMs != null && maxStepMs >= minStepMs
-        ? Math.round((maxStepMs - minStepMs) / 1000)
-        : null;
+    const subTokens = subEntries.reduce(
+      (acc, s) => {
+        acc.input += s.tokens.input;
+        acc.cache += s.tokens.cache;
+        acc.output += s.tokens.output;
+        acc.responseOutput += s.tokens.responseOutput;
+        acc.thinking += s.tokens.thinking;
+        acc.total += s.tokens.total;
+        return acc;
+      },
+      { input: 0, cache: 0, output: 0, responseOutput: 0, thinking: 0, total: 0 }
+    );
+    const subCostUsd = Number(subEntries.reduce((acc, s) => acc + s.costUsd, 0).toFixed(4));
+    const subCalls = subEntries.reduce((acc, s) => acc + s.callsCount, 0);
+    const subSteps = subEntries.reduce((acc, s) => acc + s.stepsCount, 0);
+    const subTools = subEntries.reduce((acc, s) => acc + s.toolCallsCount, 0);
+    const runningCount = subEntries.filter((s) => s.running).length;
+
+    let resolvedScope = 'all';
+    let viewPayload;
+    if (!hasSubagents || requestedScope === 'main') {
+      resolvedScope = hasSubagents ? 'main' : 'all';
+      viewPayload = finalizeStatsView(
+        mainAnalysis.acc,
+        mainAnalysis.context,
+        mainAnalysis.contextBreakdown
+      );
+    } else if (requestedScope !== 'all') {
+      const targetSub = descendants.find((d) => d.id === requestedScope);
+      if (targetSub) {
+        resolvedScope = targetSub.id;
+        viewPayload = finalizeStatsView(
+          targetSub.acc,
+          targetSub.context,
+          targetSub.contextBreakdown
+        );
+      } else {
+        const mergedAcc = mergeAccumulators([mainAnalysis, ...descendants]);
+        viewPayload = finalizeStatsView(
+          mergedAcc,
+          mainAnalysis.context,
+          mainAnalysis.contextBreakdown
+        );
+      }
+    } else {
+      const mergedAcc = mergeAccumulators([mainAnalysis, ...descendants]);
+      viewPayload = finalizeStatsView(
+        mergedAcc,
+        mainAnalysis.context,
+        mainAnalysis.contextBreakdown
+      );
+    }
 
     return {
       success: true,
       conversationId,
-      callsCount: calls,
-      stepsCount: raw.numTotalSteps != null ? raw.numTotalSteps : steps.length,
-      toolCallsCount: toolCalls,
-      tokens: {
-        input,
-        cache,
-        output,
-        responseOutput,
-        thinking,
-        total: totalTokens,
+      scope: resolvedScope,
+      hasSubagents,
+      parentInfo,
+      mainSummary: {
+        id: mainEntry.id,
+        name: mainEntry.name,
+        callsCount: mainEntry.callsCount,
+        stepsCount: mainEntry.stepsCount,
+        toolCallsCount: mainEntry.toolCallsCount,
+        costUsd: mainEntry.costUsd,
+        tokens: mainEntry.tokens,
       },
-      context: {
-        used: ctxUsed,
-        max: ctxMax,
-        peak: ctxPeak,
-        percent: contextPercent,
+      subagentSummary: {
+        count: subEntries.length,
+        runningCount,
+        callsCount: subCalls,
+        stepsCount: subSteps,
+        toolCallsCount: subTools,
+        costUsd: subCostUsd,
+        tokens: subTokens,
       },
-      contextBreakdown,
-      latency: {
-        lastMs: lastTtft != null ? Math.round(lastTtft * 1000) : null,
-        p50Ms: at(sorted, 0.5) != null ? Math.round(at(sorted, 0.5) * 1000) : null,
-        p90Ms: at(sorted, 0.9) != null ? Math.round(at(sorted, 0.9) * 1000) : null,
-        avgMs: avgTtft != null ? Math.round(avgTtft * 1000) : null,
-        samples: sorted.length,
-        streamAvgMs: avgStream != null ? Math.round(avgStream * 1000) : null,
-        totalStreamSec: Number(totalStreamSec.toFixed(1)),
-        totalLatencyAvgMs: avgTotalLat != null ? Math.round(avgTotalLat * 1000) : null,
-        tpsLast: lastTps,
-        tpsAvg: avgTps != null ? Number(avgTps.toFixed(1)) : null,
-        tpsPeak: peakTps != null ? Number(peakTps.toFixed(1)) : null,
-      },
-      activity: {
-        userTurns,
-        plannerSteps,
-        errorSteps,
-        runningSteps,
-        retries,
-        durationSec,
-        thinkingRatio: output > 0 ? Number(((thinking / output) * 100).toFixed(1)) : 0,
-        avgTokensPerCall: calls > 0 ? Math.round(totalTokens / calls) : 0,
-      },
-      models,
-      modelDetails,
-      toolBreakdown,
-      recentCalls: recentCalls.slice(-12).reverse(),
+      agents: hasSubagents ? [mainEntry, ...subEntries] : [],
+      ...viewPayload,
     };
   } catch (err) {
     return {

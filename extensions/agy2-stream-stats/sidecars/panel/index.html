@@ -6,7 +6,7 @@
   <title>Antigravity 用量与指标监控</title>
   <link rel="stylesheet" href="/agy2/compiled_tailwind.css">
   <link rel="stylesheet" href="/agy2/ui.css">
-  <link rel="stylesheet" href="/styles.css?v=14">
+  <link rel="stylesheet" href="/styles.css?v=15">
   <script src="/preload.js"></script>
   <script src="/agy2/theme.js"></script>
 </head>
@@ -81,6 +81,22 @@
       <div id="tab-conv" class="view-panel active">
         <div class="scroll-body" data-native-scrollbar="true">
 
+          <!-- 子代理跳转提示条（当直接查看子代理会话时显示） -->
+          <div id="subagent-parent-banner" class="agent-parent-banner" hidden>
+            <span id="subagent-parent-text" class="agent-parent-text">正在查看子代理会话</span>
+            <button type="button" class="mini-btn active" id="btn-goto-parent">返回主会话</button>
+          </div>
+
+          <!-- 代理作用域切换条（当存在子代理时显示） -->
+          <div id="agent-scope-bar" class="agent-scope-bar" hidden>
+            <div class="agent-scope-pills" role="group" aria-label="统计范围">
+              <button type="button" class="mini-btn active" id="btn-scope-all" data-scope="all">全部 (主+子)</button>
+              <button type="button" class="mini-btn" id="btn-scope-main" data-scope="main">仅主代理</button>
+              <button type="button" class="mini-btn active" id="btn-scope-sub" hidden>子代理</button>
+            </div>
+            <span class="sub-meta-tag" id="agent-scope-summary"></span>
+          </div>
+
           <!-- Card 1: 上下文窗口刻度仪表卡 + 上下文构成拆解 -->
           <section class="flat-card agy-card">
             <div class="card-head">
@@ -90,7 +106,10 @@
                 </svg>
                 <span>上下文窗口水位</span>
               </div>
-              <span class="tag-badge" id="ctx-pct-badge">0.0%</span>
+              <div class="head-right-group">
+                <span class="sub-meta-tag" id="ctx-scope-tag" hidden>主代理</span>
+                <span class="tag-badge" id="ctx-pct-badge">0.0%</span>
+              </div>
             </div>
 
             <div class="card-body">
@@ -153,6 +172,17 @@
             </div>
 
             <div class="card-body">
+              <div id="tok-agent-split" class="tok-agent-split" hidden>
+                <div class="tok-agent-split-head">
+                  <span id="tok-agent-main-lbl">主代理 0</span>
+                  <span id="tok-agent-sub-lbl">子代理 0</span>
+                </div>
+                <div class="seg-bar tok-agent-split-bar">
+                  <div id="seg-agent-main" class="seg-item seg-1" style="width: 50%;"></div>
+                  <div id="seg-agent-sub" class="seg-item seg-4" style="width: 50%;"></div>
+                </div>
+              </div>
+
               <div class="seg-bar">
                 <div id="seg-input" class="seg-item seg-1" style="width: 25%;" title="新输入 Prompt"></div>
                 <div id="seg-cache" class="seg-item seg-2" style="width: 25%;" title="缓存读取 Cache"></div>
@@ -212,6 +242,26 @@
                 </div>
                 <strong id="tok-cache-rate-pill">0.0%</strong>
               </div>
+            </div>
+          </section>
+
+          <!-- Card 2.8: 主/子代理消耗明细（仅当存在子代理时显示） -->
+          <section class="flat-card agy-card" id="subagents-card" hidden>
+            <div class="card-head">
+              <div class="card-head-title">
+                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M160-140q-25,0-42.5-17.5T100-200v-180q0-25 17.5-42.5T160-440h180q25,0 42.5,17.5T400-380v180q0,25-17.5,42.5T340-140H160Zm460,0q-25,0-42.5-17.5T560-200v-180q0-25 17.5-42.5T620-440h180q25,0 42.5,17.5T860-380v180q0,25-17.5,42.5T800-140H620ZM390-540q-25,0-42.5-17.5T330-600v-180q0-25 17.5-42.5T390-840h180q25,0 42.5,17.5T630-780v180q0,25-17.5,42.5T570-540H390Zm0-60h180v-180H390v180ZM160-200h180v-180H160v180Zm460,0h180v-180H620v180ZM250-440v-50q0-21 14.5-35.5T300-540h150v-60h60v60h150q21,0 35.5,14.5T710-490v50h-60v-50H310v50h-60Z"/>
+                </svg>
+                <span>主/子代理消耗明细</span>
+              </div>
+              <div class="head-right-group">
+                <span class="tag-badge" id="subagents-running-pill" hidden>0 运行中</span>
+                <span class="tag-badge" id="subagents-count-pill">0 子代理</span>
+              </div>
+            </div>
+            <div class="card-body">
+              <div id="conv-agents-list" class="compact-list"></div>
+              <button type="button" class="mini-btn agents-expand-btn" id="btn-toggle-agents" hidden>展开全部</button>
             </div>
           </section>
 
@@ -676,6 +726,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <script src="/app.js?v=13"></script>
+  <script src="/app.js?v=14"></script>
 </body>
 </html>

@@ -9,6 +9,11 @@ let autoRefreshTimer = null;
 let lastKnownConvId = null;
 let fallbackConvId = null;
 let selectedConvId = ''; // '' = 自动跟随当前/最新会话
+let selectedAgentScope = 'all'; // 'all' | 'main' | <subagentId>
+let showAllSubagents = false;
+let lastRenderedConvId = '';
+let lastParentConvId = '';
+let lastAgentsData = null;
 let cachedConversations = [];
 let cachedGlobalStats = null;
 let chartRangeDays = 14;
@@ -196,8 +201,9 @@ async function refreshConversationList() {
     for (const c of cachedConversations) {
       const opt = document.createElement('option');
       opt.value = c.id;
-      const title = c.title.length > 22 ? c.title.slice(0, 22) + '…' : c.title;
-      opt.textContent = `${title} (${c.stepCount}步)`;
+      const title = c.title.length > 20 ? c.title.slice(0, 20) + '…' : c.title;
+      const subTag = c.subagentCount > 0 ? ` · ${c.subagentCount}子` : '';
+      opt.textContent = `${title} (${c.stepCount}步${subTag})`;
       opt.title = `${c.title} [${c.id}]`;
       select.appendChild(opt);
     }
@@ -210,8 +216,10 @@ async function refreshConversationList() {
   } catch {}
 }
 
-function switchToConversation(convId) {
+function switchToConversation(convId, agentScope = 'all') {
   selectedConvId = convId || '';
+  selectedAgentScope = agentScope || 'all';
+  showAllSubagents = false;
   const select = $('conv-select');
   if (select) {
     if (selectedConvId && !Array.from(select.options).some((o) => o.value === selectedConvId)) {
@@ -312,6 +320,189 @@ function renderContextBreakdown(bd) {
     });
 }
 
+function renderSubagentBreakdown(res) {
+  const parentBanner = $('subagent-parent-banner');
+  const parentText = $('subagent-parent-text');
+  if (parentBanner && parentText) {
+    if (res.parentInfo?.id) {
+      lastParentConvId = res.parentInfo.rootId || res.parentInfo.id;
+      parentBanner.hidden = false;
+      parentText.textContent = `当前为子代理「${res.parentInfo.selfName || res.conversationId.slice(0, 8)}」 · 所属主会话: ${res.parentInfo.title}`;
+      parentText.title = `${res.parentInfo.title} [${lastParentConvId}]`;
+    } else {
+      lastParentConvId = '';
+      parentBanner.hidden = true;
+    }
+  }
+
+  const hasSub = Boolean(res.hasSubagents);
+  const scopeBar = $('agent-scope-bar');
+  const btnAll = $('btn-scope-all');
+  const btnMain = $('btn-scope-main');
+  const btnSub = $('btn-scope-sub');
+  const scopeSummary = $('agent-scope-summary');
+
+  if (scopeBar) {
+    scopeBar.hidden = !hasSub;
+    if (hasSub) {
+      const subCount = res.subagentSummary?.count || 0;
+      const activeScope = res.scope || 'all';
+      if (btnAll) {
+        btnAll.textContent = `全部 (主+${subCount}子)`;
+        btnAll.classList.toggle('active', activeScope === 'all');
+      }
+      if (btnMain) {
+        btnMain.classList.toggle('active', activeScope === 'main');
+      }
+      const activeSubAgent =
+        activeScope !== 'all' && activeScope !== 'main'
+          ? (res.agents || []).find((a) => a.id === activeScope)
+          : null;
+      if (btnSub) {
+        if (activeSubAgent) {
+          btnSub.hidden = false;
+          btnSub.textContent = `子: ${activeSubAgent.name} ✕`;
+          btnSub.classList.add('active');
+        } else {
+          btnSub.hidden = true;
+        }
+      }
+      if (scopeSummary) {
+        const subCost = Number(res.subagentSummary?.costUsd) || 0;
+        const mainCost = Number(res.mainSummary?.costUsd) || 0;
+        scopeSummary.textContent = `总计约 ${fmtUsd(mainCost + subCost)}`;
+      }
+    }
+  }
+
+  // Card 2 主/子代理占比条
+  const splitBox = $('tok-agent-split');
+  if (splitBox) {
+    if (hasSub && res.scope === 'all') {
+      const mTok = Number(res.mainSummary?.tokens?.total) || 0;
+      const sTok = Number(res.subagentSummary?.tokens?.total) || 0;
+      const allTok = mTok + sTok || 1;
+      const mPct = ((mTok / allTok) * 100).toFixed(1);
+      const sPct = ((sTok / allTok) * 100).toFixed(1);
+      splitBox.hidden = false;
+      $('tok-agent-main-lbl').textContent = `主代理 ${fmtNum(mTok)} (${mPct}%)`;
+      $('tok-agent-sub-lbl').textContent = `子代理 (${res.subagentSummary?.count || 0}个) ${fmtNum(sTok)} (${sPct}%)`;
+      $('seg-agent-main').style.width = `${mPct}%`;
+      $('seg-agent-sub').style.width = `${sPct}%`;
+    } else {
+      splitBox.hidden = true;
+    }
+  }
+
+  // Card 2.8 主/子代理消耗明细列表
+  const card = $('subagents-card');
+  const listEl = $('conv-agents-list');
+  const toggleBtn = $('btn-toggle-agents');
+  if (!card || !listEl) return;
+
+  if (!hasSub) {
+    card.hidden = true;
+    lastAgentsData = null;
+    return;
+  }
+
+  card.hidden = false;
+  lastAgentsData = res;
+  const agents = res.agents || [];
+  const subCount = res.subagentSummary?.count || 0;
+  const runCount = res.subagentSummary?.runningCount || 0;
+
+  if ($('subagents-count-pill')) {
+    $('subagents-count-pill').textContent = `1 主 + ${subCount} 子`;
+  }
+  if ($('subagents-running-pill')) {
+    $('subagents-running-pill').hidden = runCount === 0;
+    $('subagents-running-pill').textContent = `${runCount} 运行中`;
+  }
+
+  const grandTotal = agents.reduce((acc, a) => acc + (a.tokens?.total || 0), 0) || 1;
+  const DEFAULT_VISIBLE = 7; // 1 主 + 6 子
+  const visibleAgents = showAllSubagents ? agents : agents.slice(0, DEFAULT_VISIBLE);
+
+  if (toggleBtn) {
+    if (agents.length > DEFAULT_VISIBLE) {
+      toggleBtn.hidden = false;
+      toggleBtn.textContent = showAllSubagents
+        ? '收起部分子代理'
+        : `展开全部 (${agents.length - 1} 个子代理)`;
+    } else {
+      toggleBtn.hidden = true;
+    }
+  }
+
+  const activeScope = res.scope || 'all';
+  listEl.innerHTML = visibleAgents
+    .map((a) => {
+      const t = a.tokens || {};
+      const tot = Number(t.total) || 0;
+      const share = ((tot / grandTotal) * 100).toFixed(1);
+      const aIn = Number(t.input) || 0;
+      const aCa = Number(t.cache) || 0;
+      const aTh = Number(t.thinking) || 0;
+      const aRe = t.responseOutput != null ? Number(t.responseOutput) || 0 : Math.max(0, (Number(t.output) || 0) - aTh);
+      const aSum = aIn + aCa + aRe + aTh || 1;
+      const wIn = ((aIn / aSum) * 100).toFixed(1);
+      const wCa = ((aCa / aSum) * 100).toFixed(1);
+      const wRe = ((aRe / aSum) * 100).toFixed(1);
+      const wTh = ((aTh / aSum) * 100).toFixed(1);
+
+      const targetScope = a.isMain ? 'main' : a.id;
+      const isSelected = activeScope === targetScope;
+      const kindLabel = a.isMain
+        ? '主代理'
+        : a.kind === 'swarm'
+          ? 'swarm'
+          : a.depth > 1
+            ? `L${a.depth}`
+            : 'subagent';
+      const kindCls = a.isMain ? 'main' : a.kind === 'swarm' ? 'swarm' : '';
+      const liveDot = a.running ? '<span class="agent-live-dot" title="运行中"></span>' : '';
+      const ctxStr = a.context?.max > 0 ? `上下文 ${fmtNum(a.context.used)}/${fmtNum(a.context.max)}` : '';
+      const tip = `${a.role || a.name} [${a.id.slice(0, 8)}]\n模型: ${a.model} | ${a.callsCount}次调用 | ${a.stepsCount}步\n输入 ${fmtNum(aIn)} · 缓存 ${fmtNum(aCa)} · 回复 ${fmtNum(aRe)} · 思考 ${fmtNum(aTh)}\n约 ${fmtUsd(a.costUsd)} · 点击切换查看此代理明细`;
+
+      return `
+        <div class="agent-row${isSelected ? ' active' : ''}" data-agent-scope="${escapeHtml(targetScope)}" title="${escapeHtml(tip)}">
+          <div class="agent-row-top">
+            <span class="agent-row-left">
+              ${liveDot}
+              <span class="agent-name">${escapeHtml(a.name)}</span>
+              <span class="agent-kind-pill ${kindCls}">${escapeHtml(kindLabel)}</span>
+            </span>
+            <span class="tok-mb-right">
+              <span class="sub-meta-tag">${a.callsCount}次 · ${share}%</span>
+              <span class="tok-mb-cost">${escapeHtml(fmtUsd(a.costUsd))}</span>
+              <span class="tok-mb-total">${fmtNum(tot)}</span>
+            </span>
+          </div>
+          <div class="tok-mb-bar">
+            <div class="seg-1" style="width:${wIn}%"></div>
+            <div class="seg-2" style="width:${wCa}%"></div>
+            <div class="seg-3" style="width:${wRe}%"></div>
+            <div class="seg-4" style="width:${wTh}%"></div>
+          </div>
+          <div class="tok-mb-sub">
+            <span>${escapeHtml(a.model)}</span>
+            <span>入 ${fmtNum(aIn)} · 缓 ${fmtNum(aCa)} · 思 ${fmtNum(aTh)}${ctxStr ? ` · ${ctxStr}` : ''}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('.agent-row').forEach((row) => {
+    row.addEventListener('click', () => {
+      const target = row.getAttribute('data-agent-scope') || 'all';
+      selectedAgentScope = selectedAgentScope === target ? 'all' : target;
+      refreshConversation();
+    });
+  });
+}
+
 async function refreshConversation() {
   const activeId = getActiveConvId();
 
@@ -319,6 +510,12 @@ async function refreshConversation() {
     $('ctx-summary').textContent = '等待进入对话';
     return;
   }
+
+  if (lastRenderedConvId && lastRenderedConvId !== activeId) {
+    selectedAgentScope = 'all';
+    showAllSubagents = false;
+  }
+  lastRenderedConvId = activeId;
 
   if (!selectedConvId) lastKnownConvId = activeId;
   if ($('conv-id-pill')) {
@@ -328,16 +525,28 @@ async function refreshConversation() {
   try {
     const res = await callApi('/api/conversation', {
       method: 'POST',
-      body: { conversationId: activeId },
+      body: { conversationId: activeId, scope: selectedAgentScope },
     });
 
     if (!res.success) {
       $('ctx-summary').textContent = `获取失败: ${res.error}`;
       return;
     }
+    if (res.scope) selectedAgentScope = res.scope;
+
+    renderSubagentBreakdown(res);
 
     // 1. 上下文窗口刻度仪表 + 构成拆解
     const ctx = res.context || {};
+    const ctxScopeTag = $('ctx-scope-tag');
+    if (ctxScopeTag) {
+      if (res.hasSubagents || res.parentInfo) {
+        ctxScopeTag.hidden = false;
+        ctxScopeTag.textContent = ctx.agentName || '主代理';
+      } else {
+        ctxScopeTag.hidden = true;
+      }
+    }
     const pct = Math.min(100, Math.max(0, Number(ctx.percent) || 0));
     const maxTok = Number(ctx.max) || 0;
     const peakTok = Number(ctx.peak) || 0;
@@ -550,12 +759,18 @@ async function refreshConversation() {
           tr.className = 'stream-tr stream-tr-5';
           const retryNote = call.retries > 0 ? ` | 重试 ${call.retries}` : '';
           const bufNote = call.tpsBuffered ? ' | 含服务端缓冲耗时(端到端有效TPS)' : '';
-          tr.title = `输入: ${fmtNum(call.input)} | 缓存: ${fmtNum(call.cache)} | 输出: ${fmtNum(call.output)} (思考 ${fmtNum(call.thinking)}) | 流耗时: ${fmtMs(call.streamMs)}${retryNote}${bufNote}`;
+          const agentPrefix =
+            res.hasSubagents && res.scope === 'all' && call.agentName ? `[${call.agentName}] ` : '';
+          const agentBadge =
+            res.hasSubagents && res.scope === 'all' && call.agentName
+              ? `<span class="call-agent-tag">${escapeHtml(call.agentName)}</span>`
+              : '';
+          tr.title = `${agentPrefix}输入: ${fmtNum(call.input)} | 缓存: ${fmtNum(call.cache)} | 输出: ${fmtNum(call.output)} (思考 ${fmtNum(call.thinking)}) | 流耗时: ${fmtMs(call.streamMs)}${retryNote}${bufNote}`;
           const tpsText =
             call.tps != null ? `${call.tpsBuffered ? '~' : ''}${call.tps}/s` : '--';
           tr.innerHTML = `
             <span class="stream-col-idx">#${callNum}</span>
-            <span class="stream-col-model">${escapeHtml(call.model)}</span>
+            <span class="stream-col-model">${agentBadge}${escapeHtml(call.model)}</span>
             <span class="stream-col-tok">${fmtNum(callTotal)}</span>
             <span class="stream-col-ttft">${fmtMs(call.ttftMs)}</span>
             <span class="stream-col-tps">${tpsText}</span>
@@ -1625,9 +1840,37 @@ function init() {
   if (convSelect) {
     convSelect.addEventListener('change', (e) => {
       selectedConvId = e.target.value || '';
+      selectedAgentScope = 'all';
+      showAllSubagents = false;
       refreshConversation();
     });
   }
+
+  $('btn-goto-parent')?.addEventListener('click', () => {
+    if (lastParentConvId) {
+      switchToConversation(lastParentConvId);
+    }
+  });
+
+  $('btn-scope-all')?.addEventListener('click', () => {
+    selectedAgentScope = 'all';
+    refreshConversation();
+  });
+
+  $('btn-scope-main')?.addEventListener('click', () => {
+    selectedAgentScope = 'main';
+    refreshConversation();
+  });
+
+  $('btn-scope-sub')?.addEventListener('click', () => {
+    selectedAgentScope = 'all';
+    refreshConversation();
+  });
+
+  $('btn-toggle-agents')?.addEventListener('click', () => {
+    showAllSubagents = !showAllSubagents;
+    if (lastAgentsData) renderSubagentBreakdown(lastAgentsData);
+  });
 
   $('conv-id-pill').addEventListener('click', () => {
     const activeId = getActiveConvId();
