@@ -2,198 +2,330 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OMP Vibe Mode 控制台</title>
-  <link rel="stylesheet" href="styles.css">
-  <script src="/preload.js" onerror="/* preload fallback */"></script>
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml">
+  <link rel="stylesheet" href="/agy2/compiled_tailwind.css">
+  <link rel="stylesheet" href="/agy2/ui.css">
+  <link rel="stylesheet" href="/styles.css?v=3">
+  <script src="/preload.js"></script>
+  <script src="/agy2/theme.js"></script>
 </head>
-<body class="theme-flat-dark">
-  <div class="panel-layout">
-    <!-- Top Navigation Header -->
-    <header class="panel-header">
-      <div class="header-left">
-        <div class="brand-badge">
-          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-          </svg>
-          <span class="brand-name">Vibe Mode</span>
+<body data-agy-theme="onyx" data-agy-font="google-sans">
+  <div id="app" class="app-shell">
+    <!-- Sticky Antigravity 2 Top Bar -->
+    <header class="top-bar">
+      <div class="brand-row">
+        <div class="brand-left">
+          <div class="brand-title">
+            <span class="brand-icon-box" aria-hidden="true">
+              <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+              </svg>
+            </span>
+            <span class="brand-text">Vibe Mode</span>
+          </div>
+          <span class="status-badge is-loading" id="conn-badge" title="面板服务连接与状态">
+            <span class="status-dot"></span>
+            <span id="conn-text">连接中</span>
+          </span>
         </div>
-        <span class="version-tag">omp</span>
+
+        <div class="header-actions">
+          <button type="button" class="mini-btn active" id="btn-auto-refresh" aria-pressed="true" title="每 1.5 秒自动同步（标签隐藏时自动暂停）">
+            <span class="auto-dot"></span>
+            <span id="auto-refresh-label">自动</span>
+          </button>
+          <button type="button" class="icon-btn" id="btn-manual-refresh" aria-label="立即刷新状态" title="立即刷新状态">
+            <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <path d="M481.54-180q-125.62,0-212.81-87.17T181.54-479.94t87.19-212.83T481.54-780q70.15,0 132.77,31.19t104.15,88.04V-780h60v244.61H533.85v-60h158q-31.62-57.92-87.69-91.27T481.54-720q-100,0-170,70t-70,170t70,170t170,70q77,0 139-44t87-116h63.23Q743.54-302.08 663.5-241.04T481.54-180Z"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
-      <div class="header-right">
-        <div class="session-dropdown-wrapper">
-          <select id="session-select" class="session-select" title="选择当前控制的会话">
-            <option value="">载入中...</option>
-          </select>
-        </div>
-        <button id="btn-manual-refresh" class="btn-icon" title="刷新状态">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-1.19"/>
+      <!-- Full-Width Session Switcher Bar -->
+      <div class="conv-switcher-bar">
+        <label class="conv-switcher-lbl" for="session-select">会话</label>
+        <select id="session-select" class="conv-select" title="选择要控制和监控的主会话">
+          <option value="">载入会话列表...</option>
+        </select>
+        <button type="button" class="icon-btn" id="btn-copy-session" aria-label="复制当前会话 ID" title="复制当前会话 ID">
+          <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M362.31-260Q332-260 311-281t-21-51.31V-787.69Q290-818 311-839t51.31-21H697.69Q728-860 749-839t21,51.31v455.38Q770-302 749-281t-51.31,21H362.31Zm0-60H697.69q4.62,0 8.46-3.85t3.85-8.46V-787.69q0-4.62-3.85-8.46T697.69-800H362.31q-4.62,0-8.46,3.85T350-787.69v455.38q0,4.62 3.85,8.46t8.46,3.85Zm-140,200Q192-120 171-141t-21-51.31V-677.69q0-12.77 8.62-21.38T180-707.69t21.38,8.62T210-677.69v485.38q0,4.62 3.85,8.46t8.46,3.85H587.69q12.77,0 21.38,8.62T617.69-150t-8.62,21.38T587.69-120H222.31Z"/>
           </svg>
         </button>
       </div>
     </header>
 
-    <!-- Scrollable Main Container -->
-    <main class="panel-main">
-      <!-- Section 1: Hero Modern Flat Mode Switch Card -->
-      <section class="flat-card hero-switch-card" id="hero-card">
-        <div class="hero-top-row">
-          <div class="hero-info">
-            <div class="status-indicator-pill" id="status-pill">
-              <span class="status-dot"></span>
-              <span class="status-text" id="status-text">检测中...</span>
-            </div>
-            <h2 class="hero-title" id="hero-title">Director 编排模式</h2>
-          </div>
+    <!-- Scrollable Main Area -->
+    <main class="main-scroll" data-native-scrollbar="true">
+      <!-- Global Error / Offline / Corrupt-State Banner -->
+      <div class="alert-banner" id="alert-banner" role="alert" hidden>
+        <div class="alert-banner-body">
+          <span class="alert-banner-title" id="alert-banner-title">连接异常</span>
+          <span class="alert-banner-msg" id="alert-banner-msg"></span>
+        </div>
+        <button type="button" class="agy-btn agy-btn-xs agy-btn-outline" id="btn-alert-retry">重试</button>
+      </div>
 
-          <!-- Modern Flat Toggle Switch -->
-          <div class="toggle-switch-container">
-            <label class="flat-switch" for="mode-toggle-checkbox" title="点击切换 Vibe Mode 状态">
-              <input type="checkbox" id="mode-toggle-checkbox">
-              <span class="switch-slider">
-                <span class="switch-knob">
-                  <span class="knob-spinner" id="knob-spinner"></span>
+      <!-- Responsive 1-col (<840px) / 2-col (>=840px) Grid -->
+      <div class="panel-grid">
+        <!-- Left Rail on Wide / Interleaved via CSS Order on Narrow -->
+        <div class="col-control">
+          <!-- Card 1: Vibe Mode & Prewalk Control -->
+          <section class="agy-card panel-card hero-card order-hero" id="hero-card">
+            <div class="hero-top-row">
+              <div class="hero-info">
+                <div class="mode-pill is-loading" id="status-pill">
+                  <span class="mode-pill-dot"></span>
+                  <span id="status-text">检测中...</span>
+                </div>
+                <h1 class="hero-title" id="hero-title">正在同步会话模式</h1>
+              </div>
+
+              <label class="agy-switch" for="mode-toggle-checkbox" title="切换 Vibe Mode 开关">
+                <input type="checkbox" id="mode-toggle-checkbox" aria-label="切换 Vibe Mode 开关" disabled>
+                <span class="switch-track">
+                  <span class="switch-thumb">
+                    <span class="knob-spinner" id="knob-spinner"></span>
+                  </span>
                 </span>
-              </span>
-            </label>
-          </div>
+              </label>
+            </div>
+
+            <p class="hero-description" id="hero-description">
+              正在读取当前会话的 Director 工具门禁与 Prewalk 状态...
+            </p>
+
+            <div class="hero-actions-row">
+              <button type="button" id="btn-quick-on" class="agy-btn agy-btn-xs agy-btn-primary" disabled>
+                开启 Director
+              </button>
+              <button type="button" id="btn-quick-off" class="agy-btn agy-btn-xs agy-btn-outline" disabled>
+                退出并清理
+              </button>
+            </div>
+
+            <!-- Prewalk One-Shot Handoff Sub-Panel -->
+            <div class="prewalk-box" id="prewalk-box">
+              <div class="prewalk-head">
+                <div class="prewalk-title-wrap">
+                  <span class="prewalk-title">Prewalk 一次性交接</span>
+                  <span class="prewalk-pill is-off" id="prewalk-pill">未武装</span>
+                </div>
+                <div class="prewalk-tier-group" role="group" aria-label="Prewalk 目标实现层级">
+                  <button type="button" class="tier-opt active" data-into="fast" aria-pressed="true" title="强规划后转 fast 机械实现" disabled>fast</button>
+                  <button type="button" class="tier-opt" data-into="good" aria-pressed="false" title="强规划后转 good 强实现" disabled>good</button>
+                </div>
+              </div>
+
+              <div class="prewalk-steps" id="prewalk-steps" hidden>
+                <span class="pw-step" id="pw-step-todo">
+                  <span class="pw-step-dot"></span>
+                  <span>1. manage_task 建清单</span>
+                </span>
+                <span class="pw-step-sep" aria-hidden="true">→</span>
+                <span class="pw-step" id="pw-step-edit">
+                  <span class="pw-step-dot"></span>
+                  <span id="pw-step-edit-label">2. 首改交接 → FAST</span>
+                </span>
+              </div>
+
+              <p class="prewalk-hint" id="prewalk-hint">
+                同一常规会话内先强规划建 todos，首改后自动切换快实现风格。
+              </p>
+
+              <div class="prewalk-actions">
+                <button type="button" id="btn-prewalk" class="agy-btn agy-btn-xs agy-btn-secondary" disabled>
+                  武装 Prewalk
+                </button>
+                <button type="button" id="btn-prewalk-cancel" class="agy-btn agy-btn-xs agy-btn-ghost" hidden>
+                  取消武装
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Card 3: Tool Gate Policy Matrix -->
+          <section class="agy-card panel-card gate-card order-gate" id="gate-card">
+            <div class="card-head">
+              <div class="card-title">
+                <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
+                <span>工具门禁策略</span>
+              </div>
+              <span class="meta-badge" id="gate-badge">检测中</span>
+            </div>
+
+            <div class="gate-stack">
+              <div class="gate-group">
+                <div class="gate-group-label">
+                  <span class="dot-ind dot-err"></span>
+                  <span>主会话禁用工具 (PreToolUse 拦截)</span>
+                </div>
+                <div class="chips-wrap" id="chips-disabled">
+                  <span class="tool-chip chip-neutral">载入中...</span>
+                </div>
+              </div>
+
+              <div class="gate-group">
+                <div class="gate-group-label">
+                  <span class="dot-ind dot-ok"></span>
+                  <span>主会话开放工具</span>
+                </div>
+                <div class="chips-wrap" id="chips-allowed">
+                  <span class="tool-chip chip-neutral">载入中...</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Card 5: Quick Reference Accordion -->
+          <section class="agy-card panel-card help-card order-help" id="help-card">
+            <details class="clean-details">
+              <summary class="clean-summary">
+                <span class="card-title">
+                  <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="12" y1="16" x2="12" y2="12"/>
+                    <line x1="12" y1="8" x2="12.01" y2="8"/>
+                  </svg>
+                  <span>Vibe &amp; Prewalk 指令速查</span>
+                </span>
+                <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </summary>
+              <div class="details-body">
+                <div class="ref-group-title">Vibe Director 模式</div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/vibe-on" title="点击复制指令">/vibe-on</button>
+                  <span class="ref-desc">即时开启 Director 模式（0ms，不消耗模型轮次）</span>
+                </div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/vibe-off" title="点击复制指令">/vibe-off</button>
+                  <span class="ref-desc">即时退出并标记终止本会话活跃 Worker，恢复常规工具</span>
+                </div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/vibe status" title="点击复制指令">/vibe status</button>
+                  <span class="ref-desc">立即输出当前 Vibe / Worker / Prewalk 状态</span>
+                </div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/vibe " title="点击复制前缀">/vibe &lt;任务&gt;</button>
+                  <span class="ref-desc">开启模式并将任务直接作为 Director 首轮编排目标</span>
+                </div>
+                <div class="ref-row">
+                  <span class="ref-cmd-static">子代理规范</span>
+                  <span class="ref-desc">Role 统一中文名；TypeName 严格指定为 vibe-fast 或 vibe-good</span>
+                </div>
+
+                <div class="ref-group-title">Prewalk 一次性交接</div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/prewalk" title="点击复制指令">/prewalk [fast|good]</button>
+                  <span class="ref-desc">武装一次性交接：先强规划建 todos，首改后切快实现</span>
+                </div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/prewalk restart" title="点击复制指令">/prewalk restart [into]</button>
+                  <span class="ref-desc">交接消耗后重新回到规划并再次武装</span>
+                </div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/prewalk off" title="点击复制指令">/prewalk off</button>
+                  <span class="ref-desc">取消未触发的 Prewalk 交接</span>
+                </div>
+                <div class="ref-row">
+                  <button type="button" class="ref-cmd-btn" data-copy-cmd="/prewalk status" title="点击复制指令">/prewalk status</button>
+                  <span class="ref-desc">查看当前 Prewalk 武装与 todo 门禁进度</span>
+                </div>
+              </div>
+            </details>
+          </section>
         </div>
 
-        <p class="hero-description" id="hero-description">
-          主会话直接改动已沙箱隔离，仅允许只读抽检，强制由子代理工作机并发执行任务。
-        </p>
-        <p class="hero-description" id="prewalk-line" style="display:none"></p>
+        <!-- Right Monitor Column on Wide / Interleaved on Narrow -->
+        <div class="col-monitor">
+          <!-- Card 2: Worker TV Wall -->
+          <section class="agy-card panel-card workers-card order-workers" id="workers-card">
+            <div class="card-head">
+              <div class="card-title">
+                <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="14" rx="2"/>
+                  <path d="M8 20h8M12 18v2"/>
+                </svg>
+                <span>Worker 监控墙</span>
+              </div>
+              <span class="meta-badge" id="workers-summary">0 活跃</span>
+            </div>
 
-        <div class="hero-quick-row">
-          <span class="sync-indicator" id="sync-indicator">
-            <span class="sync-live-dot"></span>
-            <span id="sync-label">实时同步 (1.5s)</span>
-          </span>
-          <div class="quick-btn-group">
-            <button id="btn-quick-on" class="btn-subtle" title="一键开启">开启</button>
-            <button id="btn-quick-off" class="btn-subtle" title="退出并清理所有 Worker">退出并清理</button>
-            <button id="btn-prewalk" class="btn-subtle" title="武装/取消 Prewalk 一次性交接（强规划→快实现）">Prewalk 武装</button>
-          </div>
+            <div class="workers-toolbar">
+              <div class="worker-tabs" data-slot="toggle-group" role="tablist" aria-label="Worker 状态筛选">
+                <button type="button" class="worker-tab active" data-filter="active" data-pressed="" role="tab" aria-selected="true">
+                  活跃 <span class="tab-count" id="count-active">0</span>
+                </button>
+                <button type="button" class="worker-tab" data-filter="settled" role="tab" aria-selected="false">
+                  历史 <span class="tab-count" id="count-settled">0</span>
+                </button>
+                <button type="button" class="worker-tab" data-filter="all" role="tab" aria-selected="false">
+                  全部 <span class="tab-count" id="count-all">0</span>
+                </button>
+              </div>
+              <button type="button" class="scope-btn" id="btn-worker-scope" aria-pressed="false" title="在仅当前会话与全部会话的 Worker 间切换">
+                当前会话
+              </button>
+            </div>
+
+            <div class="worker-list" id="worker-list"></div>
+
+            <div class="empty-state" id="workers-empty">
+              <div class="empty-title" id="workers-empty-title">暂无活跃 Worker</div>
+              <p class="empty-text" id="workers-empty-text">
+                开启 Vibe Mode 后，通过 <code>/vibe &lt;任务&gt;</code> 或 <code>vibe_spawn</code> 派发 <code>fast</code> / <code>good</code> 工作机，将在此实时追踪工具调用与输出。
+              </p>
+              <button type="button" class="agy-btn agy-btn-xs agy-btn-outline" id="btn-show-all-workers" hidden>
+                查看全部会话 Worker
+              </button>
+            </div>
+          </section>
+
+          <!-- Card 4: Director Messages -->
+          <section class="agy-card panel-card director-card order-director" id="director-card">
+            <div class="card-head">
+              <div class="card-title">
+                <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span>Director 主代理消息</span>
+              </div>
+              <span class="meta-badge" id="director-count">0 条</span>
+            </div>
+
+            <div class="inline-warn" id="director-warn" hidden></div>
+
+            <div class="director-list" id="director-list"></div>
+
+            <div class="empty-state" id="director-empty">
+              <div class="empty-title" id="director-empty-title">暂无主代理消息</div>
+              <p class="empty-text" id="director-empty-text">正在读取当前会话的 brain transcript...</p>
+            </div>
+          </section>
         </div>
-      </section>
-
-      <!-- Section 2: Flat Tool Gate Matrix -->
-      <section class="flat-card gate-matrix-card">
-        <div class="card-header-clean">
-          <div class="header-title-clean">
-            <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            <span>工具门禁策略 (Tool Gate)</span>
-          </div>
-          <span class="badge-subtle" id="gate-badge">PreToolUse 拦截</span>
-        </div>
-
-        <div class="gate-panels-stack">
-          <!-- Disabled Tools Group -->
-          <div class="gate-group" id="gate-disabled-group">
-            <div class="gate-group-label">
-              <span class="dot-indicator dot-red"></span>
-              <span>主会话禁用工具 (Direct Blocked)</span>
-            </div>
-            <div class="chips-flex" id="chips-disabled">
-              <span class="flat-chip chip-red">edit_file</span>
-              <span class="flat-chip chip-red">write_file</span>
-              <span class="flat-chip chip-red">run_command</span>
-              <span class="flat-chip chip-red">manage_task</span>
-              <span class="flat-chip chip-red">search_web</span>
-            </div>
-          </div>
-
-          <!-- Allowed Tools Group -->
-          <div class="gate-group" id="gate-allowed-group">
-            <div class="gate-group-label">
-              <span class="dot-indicator dot-green"></span>
-              <span>主会话开放工具 (Orchestration)</span>
-            </div>
-            <div class="chips-flex" id="chips-allowed">
-              <span class="flat-chip chip-green">read_file (审计抽检)</span>
-              <span class="flat-chip chip-blue">vibe-fast (Flash 机械机)</span>
-              <span class="flat-chip chip-purple">vibe-good (Pro 专家机)</span>
-              <span class="flat-chip chip-green">send_message</span>
-              <span class="flat-chip chip-green">vibe_* MCP 工具集</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Section 2.5: Director 主代理消息 (Assistant Messages) -->
-      <section class="flat-card director-card">
-        <div class="card-header-clean">
-          <div class="header-title-clean">
-            <svg class="header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 3a7 7 0 0 0-4 12.7V18a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.3A7 7 0 0 0 12 3z"/>
-              <path d="M9 21h6"/>
-            </svg>
-            <span>Director 主代理消息</span>
-          </div>
-          <span class="badge-subtle" id="director-count">0 条</span>
-        </div>
-        <div class="director-list" id="director-list">
-          <!-- Dynamic director assistant messages injected by app.js -->
-        </div>
-        <div class="empty-state-flat" id="director-empty">
-          <div class="empty-title">暂无主代理消息</div>
-          <p class="empty-text">当前会话尚无 assistant 回复，或 transcript 暂不可读。</p>
-        </div>
-      </section>
-
-
-      <!-- Section 3: Quick Reference Accordion -->
-      <section class="flat-card help-card">
-        <details class="clean-details">
-          <summary class="clean-summary">
-            <span class="summary-title">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="help-icon">
-                <circle cx="12" cy="12" r="10"/>
-                <line x1="12" y1="16" x2="12" y2="12"/>
-                <line x1="12" y1="8" x2="12.01" y2="8"/>
-              </svg>
-              <span>Vibe Mode 调度指令速查</span>
-            </span>
-            <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
-          </summary>
-          <div class="details-body">
-            <div class="ref-row">
-              <span class="ref-cmd">/vibe-on</span>
-              <span class="ref-desc">即时开启 Director 模式（0ms，不消耗 Token）</span>
-            </div>
-            <div class="ref-row">
-              <span class="ref-cmd">/vibe-off</span>
-              <span class="ref-desc">即时退出并恢复主会话常规写工具</span>
-            </div>
-            <div class="ref-row">
-              <span class="ref-cmd">/vibe &lt;任务&gt;</span>
-              <span class="ref-desc">开启模式并把指令作为 Director 目标即刻编排执行</span>
-            </div>
-            <div class="ref-row">
-              <span class="ref-cmd">子代理规范</span>
-              <span class="ref-desc">上面 Role 统一使用中文名，下面 TypeName 严格指定为 vibe-fast 或 vibe-good</span>
-            </div>
-          </div>
-        </details>
-      </section>
+      </div>
     </main>
 
     <!-- Footer Bar -->
     <footer class="panel-footer">
-      <span class="footer-text" id="footer-host">127.0.0.1:51400</span>
-      <span class="footer-dot">•</span>
-      <span class="footer-text" id="footer-sync">已同步</span>
-      <span class="footer-right">OMP Vibe for Antigravity</span>
+      <span class="footer-item footer-mono" id="footer-host">—</span>
+      <span class="footer-sep" aria-hidden="true">•</span>
+      <span class="footer-item" id="footer-sync">等待同步...</span>
+      <span class="footer-right">OMP Vibe</span>
     </footer>
   </div>
 
-  <script src="app.js"></script>
+  <!-- Non-blocking Toast Container -->
+  <div class="toast-stack" id="toast-stack" role="status" aria-live="polite"></div>
+
+  <script src="app.js?v=3"></script>
 </body>
 </html>

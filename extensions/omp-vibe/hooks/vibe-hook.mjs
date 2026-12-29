@@ -19,52 +19,46 @@
 //    - When Vibe Mode is OFF: allows all normal coding tools and blocks `vibe_*` worker tools
 //      (except `vibe_mode` / `vibe_prewalk` control tools).
 
-import { execSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-
-const STATE_PATH = join(homedir(), '.gemini', 'antigravity', 'omp-vibe-state.json');
-
-function loadState() {
-  try {
-    if (existsSync(STATE_PATH)) {
-      const parsed = JSON.parse(readFileSync(STATE_PATH, 'utf8'));
-      return {
-        lastParentId: parsed.lastParentId || null,
-        workspacePaths: parsed.workspacePaths || [],
-        sessions: parsed.sessions || {},
-        workers: parsed.workers || {},
-      };
-    }
-  } catch {}
-  return {
-    lastParentId: null,
-    workspacePaths: [],
-    sessions: {},
-    workers: {},
-  };
-}
-
-function saveState(state) {
-  try {
-    mkdirSync(dirname(STATE_PATH), { recursive: true });
-    writeFileSync(STATE_PATH, JSON.stringify(state, null, 2), 'utf8');
-  } catch {}
-}
+import {
+  PREWALK_DEFAULT_INTO,
+  getPrewalk,
+  loadStateDetailed,
+  normalizePrewalkInto,
+  saveStateAtomic,
+} from '../lib/vibe-state.mjs';
 
 async function readStdinJson() {
   try {
     const chunks = [];
     for await (const chunk of process.stdin) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
     }
     const raw = Buffer.concat(chunks).toString('utf8');
-    if (!raw || !raw.trim()) return {};
-    return JSON.parse(raw);
-  } catch {
-    return {};
+    if (!raw || !raw.trim()) return { ok: true, data: {} };
+    const parsed = JSON.parse(raw);
+    return { ok: true, data: parsed && typeof parsed === 'object' ? parsed : {} };
+  } catch (err) {
+    console.error('[vibe-hook] Failed to parse hook stdin JSON:', err.message);
+    return { ok: false, data: {}, error: err.message };
   }
+}
+
+function writeHookResponse(payload) {
+  process.stdout.write(JSON.stringify(payload));
+}
+
+function terminateWithMarkdown(markdown) {
+  writeHookResponse({
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: '',
+          metadata: { user_markdown: markdown },
+        },
+      },
+    ],
+    terminationBehavior: 'terminate',
+  });
 }
 
 function extractCleanUserInput(rawInput) {
@@ -72,8 +66,7 @@ function extractCleanUserInput(rawInput) {
   if (!s) return '';
   // If wrapped in <USER_REQUEST>...</USER_REQUEST>, extract inner text
   const m = s.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i);
-  const body = (m ? m[1] : s).trim();
-  return body;
+  return (m ? m[1] : s).trim();
 }
 
 const DIRECTOR_SYSTEM_PROMPT = `<vibe-mode>
@@ -83,7 +76,7 @@ Active Toolset in Vibe Mode:
 - \`read_file\` (ONLY way to inspect files and verify worker claims)
 - Native Subagent Worker tools (\`invoke_subagent\` with \`vibe-fast\` / \`vibe-good\`, \`send_message\`, \`manage_subagents\`, \`schedule\`) OR \`omp-vibe\` MCP tools (\`vibe_spawn\`, \`vibe_send\`, \`vibe_wait\`, \`vibe_kill\`, \`vibe_list\`)
 
-All direct execution tools (\`edit_file\`, \`write_file\`, \`run_command\`, \`manage_task\`, \`search_web\`) are HARD-DISABLED by PreToolUse hook while Vibe Mode is ON.
+All direct execution tools (\`edit_file\`, \`write_file\`, \`run_command\`, \`manage_task\`, \`search_web\`, \`generate_image\`) are HARD-DISABLED by PreToolUse hook while Vibe Mode is ON.
 
 # Subagent Naming and Tier Standards (CRITICAL)
 
@@ -109,30 +102,7 @@ Sessions: persistent worker conversations; remember instructions and work. One s
 
 Run sessions concurrently — normally one \`fast\` and one \`good\` on different workstreams. Final outcome yours: verify with \`read_file\`; do not take a worker's word for it.
 </vibe-mode>`;
-// Prewalk: one-shot handoff from the planning model to a faster/cheaper implementation
-// tier inside the SAME normal session (mirrors omp `prewalk`: strong plans, fast implements).
-// Armed via `/prewalk`, fires on todo gate (`manage_task`) + first `edit_file`/`write_file`.
-// One-shot: after the handoff it disarms itself and steers with an implementation checklist.
-// While Vibe Mode is ON, direct edits are denied so a pending prewalk simply waits.
-const PREWALK_DEFAULT_INTO = 'fast';
-function normalizePrewalkInto(raw) {
-  const t = String(raw || '').trim().toLowerCase();
-  if (!t) return PREWALK_DEFAULT_INTO;
-  if (['fast', 'smol', 'flash', 'cheap', '@smol'].includes(t)) return 'fast';
-  if (['good', 'pro', 'task', 'strong', '@task'].includes(t)) return 'good';
-  return String(raw).trim().slice(0, 48);
-}
-function getPrewalk(session) {
-  const pw = (session && session.prewalk) || {};
-  return {
-    armed: Boolean(pw.armed),
-    into: normalizePrewalkInto(pw.into || PREWALK_DEFAULT_INTO),
-    todoSeen: Boolean(pw.todoSeen),
-    done: Boolean(pw.done),
-    justSwitched: Boolean(pw.justSwitched),
-    nudgePending: Boolean(pw.nudgePending),
-  };
-}
+
 function prewalkStatusLine(session) {
   const pw = getPrewalk(session);
   if (pw.armed) {
@@ -140,15 +110,53 @@ function prewalkStatusLine(session) {
       ? `🟡 **Prewalk ARMED for \`${pw.into}\`** — todo gate open, waiting for the first edit to hand off.`
       : `🟡 **Prewalk ARMED for \`${pw.into}\`** — waiting for todos (\`manage_task\`) + first edit to hand off.`;
   }
-  if (pw.done) return `✅ **Prewalk handed off to \`${pw.into}\`** (one-shot consumed). Run \`/prewalk restart\` to arm again.`;
+  if (pw.done) {
+    return `✅ **Prewalk handed off to \`${pw.into}\`** (one-shot consumed). Run \`/prewalk restart\` to arm again.`;
+  }
   return '⚪ **Prewalk OFF** — run `/prewalk` to arm a planning → implementation handoff.';
 }
-const PREWALK_PLAN_NUDGE = (into) => `<prewalk-plan>Prewalk armed for \`${into}\`: investigate with reads, create a specific ordered todo list via \`manage_task\`, then begin with one representative edit. The first edit after todos hands off this same session to implementation mode (one-shot, no model switch on this host — continue in fast, mechanical execution style).</prewalk-plan>`;
-const PREWALK_SWITCH_PROMPT = (into) => `<prewalk-switched>Prewalk handoff complete: planning produced the todo list and the first edit; you now continue as the implementation tier (\`${into}\`).
+
+const PREWALK_PLAN_NUDGE = (into) =>
+  `<prewalk-plan>Prewalk armed for \`${into}\`: investigate with reads, create a specific ordered todo list via \`manage_task\`, then begin with one representative edit. The first edit after todos hands off this same session to implementation mode (one-shot, no model switch on this host — continue in fast, mechanical execution style).</prewalk-plan>`;
+
+const PREWALK_SWITCH_PROMPT = (into) =>
+  `<prewalk-switched>Prewalk handoff complete: planning produced the todo list and the first edit; you now continue as the implementation tier (\`${into}\`).
 1. Follow the existing todos in order; keep them updated via \`manage_task\`.
 2. Implement the remaining work mechanically; do not re-plan the approach unless implementation reveals a bad assumption.
 3. Adapt when reality differs, test the result, and finish cleanup.
 4. Read back touched files before reporting done.</prewalk-switched>`;
+
+/**
+ * Extracts target `into` token from `/prewalk restart [from <X>] [into <Y>]` or positional `[<from>] [<into>]`.
+ */
+function extractRestartIntoToken(tokens) {
+  if (!Array.isArray(tokens) || tokens.length === 0) return null;
+
+  // Explicit `into <target>` takes highest precedence
+  const intoIdx = tokens.findIndex((t) => /^into$/i.test(t));
+  if (intoIdx !== -1 && tokens[intoIdx + 1]) {
+    return tokens[intoIdx + 1];
+  }
+
+  // Skip `from <source>` pairs and collect remaining positional tokens
+  const remaining = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (/^from$/i.test(tokens[i])) {
+      i += 1; // skip the value paired with `from`
+      continue;
+    }
+    if (/^into$/i.test(tokens[i])) {
+      continue;
+    }
+    remaining.push(tokens[i]);
+  }
+
+  if (remaining.length === 0) return null;
+  // For `/prewalk restart <from> <into>` (2 positional args), pick the second (`into`).
+  // For `/prewalk restart <into>` (1 positional arg), pick that single arg.
+  return remaining.length >= 2 ? remaining[remaining.length - 1] : remaining[0];
+}
+
 function parsePrewalkCommand(cleanInput) {
   const m = String(cleanInput || '').match(/^\/prewalk(?:\s+([\s\S]*))?$/i);
   if (!m) return { matched: false };
@@ -159,14 +167,16 @@ function parsePrewalkCommand(cleanInput) {
   if (['off', 'disable', 'stop', 'cancel'].includes(first)) return { matched: true, action: 'off' };
   if (['status', 'state', 'show'].includes(first)) return { matched: true, action: 'status' };
   if (['restart', 'redo', 'again'].includes(first)) {
-    const intoTok = parts.slice(1).find((p) => !/^from$/i.test(p) && !/^into$/i.test(p));
-    return { matched: true, action: 'restart', into: intoTok || null };
+    return { matched: true, action: 'restart', into: extractRestartIntoToken(parts.slice(1)) };
   }
   if (['on', 'arm', 'enable', 'start'].includes(first)) {
-    const intoTok = parts.slice(1).find((p) => !/^into$/i.test(p));
+    const restTokens = parts.slice(1);
+    const intoIdx = restTokens.findIndex((p) => /^into$/i.test(p));
+    const intoTok = intoIdx !== -1 ? restTokens[intoIdx + 1] : restTokens.find((p) => !/^into$/i.test(p));
     return { matched: true, action: 'arm', into: intoTok || null };
   }
-  const intoTok = parts.find((p) => !/^into$/i.test(p));
+  const intoIdx = parts.findIndex((p) => /^into$/i.test(p));
+  const intoTok = intoIdx !== -1 ? parts[intoIdx + 1] : parts.find((p) => !/^into$/i.test(p));
   return { matched: true, action: 'arm', into: intoTok || null };
 }
 
@@ -178,8 +188,7 @@ function parseVibeCommand(cleanInput) {
   // - `/vibe <prompt>`
   const onSlash = cleanInput.match(/^\/vibe-on(?:\s+([\s\S]*))?$/i);
   if (onSlash) {
-    const rest = (onSlash[1] || '').trim();
-    return { matched: true, action: 'on', prompt: rest };
+    return { matched: true, action: 'on', prompt: (onSlash[1] || '').trim() };
   }
 
   const offSlash = cleanInput.match(/^\/vibe-off(?:\s+([\s\S]*))?$/i);
@@ -213,18 +222,48 @@ function parseVibeCommand(cleanInput) {
   return { matched: true, action: 'on', prompt: rawArg };
 }
 
+function vibeStatusMarkdown(state, convId, session) {
+  const activeWorkers = Object.values(state.workers || {}).filter((w) => w.parentId === convId && !w.killed);
+  const workerSummary =
+    activeWorkers.length > 0
+      ? `活跃 Worker (${activeWorkers.length}): ${activeWorkers.map((w) => `\`${w.id}\` [${w.cli}/${w.state}]`).join(', ')}`
+      : '当前无活跃 Worker。';
+  const modeLine = session.enabled
+    ? '🟢 **OMP Vibe Mode: ON (Director Active)** — 主会话直接编辑/执行工具已锁定，仅保留 `read_file` 与 Worker 通信工具集。'
+    : '⚪ **OMP Vibe Mode: OFF (Normal Mode)** — 主会话全部常规编码工具可用。';
+  return `${modeLine}\n- ${workerSummary}\n- ${prewalkStatusLine(session)}`;
+}
+
 function handlePreInvocation(input) {
   const convId = input.conversationId;
   if (!convId) {
-    process.stdout.write(JSON.stringify({}));
+    writeHookResponse({});
     return;
   }
 
-  const state = loadState();
+  const loaded = loadStateDetailed();
+  const cleanInput = extractCleanUserInput(input.lastUserInput);
+  const parsedCmd = parseVibeCommand(cleanInput);
+  const parsedPrewalk = parsePrewalkCommand(cleanInput);
+
+  if (!loaded.ok) {
+    console.error(`[vibe-hook] State file unreadable (${loaded.path}): ${loaded.error}`);
+    // Never overwrite a corrupt or transiently locked state file!
+    if (parsedCmd.matched || parsedPrewalk.matched) {
+      terminateWithMarkdown(
+        `⚠️ **OMP Vibe 状态文件读取失败** (\`${loaded.path}\`)\n原因：\`${loaded.error}\`\n为防止覆盖丢失数据，本次未写入状态文件；请检查该 JSON 文件或重启后重试。`,
+      );
+      return;
+    }
+    writeHookResponse({});
+    return;
+  }
+
+  const state = loaded.state;
 
   // If this conversation is a spawned child worker, never apply Director mode hooks to it
   if (state.workers && state.workers[convId]) {
-    process.stdout.write(JSON.stringify({}));
+    writeHookResponse({});
     return;
   }
 
@@ -234,85 +273,71 @@ function handlePreInvocation(input) {
   }
 
   const session = state.sessions[convId] || { enabled: false, updatedAt: Date.now() };
-  const cleanInput = extractCleanUserInput(input.lastUserInput);
-  const parsedCmd = parseVibeCommand(cleanInput);
+
   // Prewalk commands (`/prewalk ...`) — independent of Vibe Mode, instant switch, no LLM turn.
-  const parsedPrewalk = parsePrewalkCommand(cleanInput);
   if (parsedPrewalk.matched) {
     if (parsedPrewalk.action === 'status') {
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            { systemMessage: { systemMessage: '', metadata: { user_markdown: prewalkStatusLine(session) } } },
-          ],
-          terminationBehavior: 'terminate',
-        })
-      );
+      const saved = saveStateAtomic(state);
+      const warn = saved.ok ? '' : `\n\n⚠️ 状态保存失败：\`${saved.error}\``;
+      terminateWithMarkdown(`${prewalkStatusLine(session)}${warn}`);
       return;
     }
+
     if (parsedPrewalk.action === 'off') {
       session.prewalk = { armed: false, into: PREWALK_DEFAULT_INTO, todoSeen: false, done: false };
       session.prewalkNeedsTodo = false;
       session.updatedAt = Date.now();
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            { systemMessage: { systemMessage: '', metadata: { user_markdown: '⚪ **Prewalk OFF** — pending handoff cancelled; session model unchanged.' } } },
-          ],
-          terminationBehavior: 'terminate',
-        })
-      );
+      const saved = saveStateAtomic(state);
+      if (!saved.ok) {
+        terminateWithMarkdown(`⚠️ **Prewalk 取消失败**：无法保存状态文件 (\`${saved.error}\`)。`);
+        return;
+      }
+      terminateWithMarkdown('⚪ **Prewalk OFF** — pending handoff cancelled; session model unchanged.');
       return;
     }
+
     if (parsedPrewalk.action === 'restart') {
       const into = normalizePrewalkInto(parsedPrewalk.into || getPrewalk(session).into);
       session.prewalk = { armed: true, into, todoSeen: false, done: false, nudgePending: true, armedAt: Date.now() };
       session.prewalkNeedsTodo = false;
       session.updatedAt = Date.now();
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            { systemMessage: { systemMessage: '', metadata: { user_markdown: `🔁 **Prewalk RE-ARMED for \`${into}\`** — plan from the current model, then hand off on todos + first edit.` } } },
-          ],
-          terminationBehavior: 'terminate',
-        })
+      const saved = saveStateAtomic(state);
+      if (!saved.ok) {
+        terminateWithMarkdown(`⚠️ **Prewalk 重武装失败**：无法保存状态文件 (\`${saved.error}\`)。`);
+        return;
+      }
+      terminateWithMarkdown(
+        `🔁 **Prewalk RE-ARMED for \`${into}\`** — plan from the current model, then hand off on todos + first edit.`,
       );
       return;
     }
+
     // arm (bare `/prewalk` or `/prewalk <target>`): keep the existing target if already armed.
     const existing = getPrewalk(session);
     const into = existing.armed ? existing.into : normalizePrewalkInto(parsedPrewalk.into);
     if (existing.armed) {
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            { systemMessage: { systemMessage: '', metadata: { user_markdown: `🟡 **Prewalk already armed for \`${into}\`** — existing one-shot target preserved. ${prewalkStatusLine(session)}` } } },
-          ],
-          terminationBehavior: 'terminate',
-        })
+      saveStateAtomic(state);
+      terminateWithMarkdown(
+        `🟡 **Prewalk already armed for \`${into}\`** — existing one-shot target preserved. ${prewalkStatusLine(session)}`,
       );
       return;
     }
+
     session.prewalk = { armed: true, into, todoSeen: false, done: false, nudgePending: true, armedAt: Date.now() };
     session.prewalkNeedsTodo = false;
     session.updatedAt = Date.now();
     state.sessions[convId] = session;
-    saveState(state);
-    process.stdout.write(
-      JSON.stringify({
-        injectSteps: [
-          { systemMessage: { systemMessage: '', metadata: { user_markdown: `🟡 **Prewalk ARMED for \`${into}\`** — omp is waiting for the todo list (\`manage_task\`) and the first edit. Read-only investigation does not consume the handoff.` } } },
-        ],
-        terminationBehavior: 'terminate',
-      })
+    const saved = saveStateAtomic(state);
+    if (!saved.ok) {
+      terminateWithMarkdown(`⚠️ **Prewalk 武装失败**：无法保存状态文件 (\`${saved.error}\`)。`);
+      return;
+    }
+    terminateWithMarkdown(
+      `🟡 **Prewalk ARMED for \`${into}\`** — omp is waiting for the todo list (\`manage_task\`) and the first edit. Read-only investigation does not consume the handoff.`,
     );
     return;
   }
@@ -324,14 +349,9 @@ function handlePreInvocation(input) {
     }
 
     if (targetAction === 'status') {
-      saveState(state);
-      // Pure status query -> terminate immediately (agent never invoked)
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [],
-          terminationBehavior: 'terminate',
-        })
-      );
+      state.sessions[convId] = session;
+      saveStateAtomic(state);
+      terminateWithMarkdown(vibeStatusMarkdown(state, convId, session));
       return;
     }
 
@@ -341,22 +361,28 @@ function handlePreInvocation(input) {
       session.updatedAt = Date.now();
       state.sessions[convId] = session;
 
-      // Mark any active workers of this parent session as killed on mode exit
+      let killedCount = 0;
       for (const w of Object.values(state.workers)) {
         if (w.parentId === convId && !w.killed) {
           w.state = 'dead';
           w.killed = true;
           w.killedReason = 'mode-exit';
+          w.settledStatus = 'cancelled';
+          w.queue = [];
+          w.queued = 0;
+          w.lastActivityAt = Date.now();
+          killedCount += 1;
         }
       }
-      saveState(state);
+      const saved = saveStateAtomic(state);
+      if (!saved.ok) {
+        terminateWithMarkdown(`⚠️ **退出 Vibe Mode 失败**：无法写入状态文件 (\`${saved.error}\`)。`);
+        return;
+      }
 
-      // Pure mode switch -> terminate immediately: 0ms, no agent invocation, no SKILL.md reading, no Error badge!
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [],
-          terminationBehavior: 'terminate',
-        })
+      const killedNote = killedCount > 0 ? `，已标记清理 ${killedCount} 个活跃 Worker` : '';
+      terminateWithMarkdown(
+        `⚪ **OMP Vibe Mode: OFF** — 已退出 Director 模式并恢复主会话全部常规编码工具${killedNote}。`,
       );
       return;
     }
@@ -367,37 +393,36 @@ function handlePreInvocation(input) {
       session.promptInjected = hasPrompt;
       session.updatedAt = Date.now();
       state.sessions[convId] = session;
-      saveState(state);
+      const saved = saveStateAtomic(state);
+      if (!saved.ok) {
+        terminateWithMarkdown(`⚠️ **开启 Vibe Mode 失败**：无法写入状态文件 (\`${saved.error}\`)。`);
+        return;
+      }
 
       // Pure `/vibe-on` or `/vibe on` (no task prompt) -> instant mode switch, agent NOT invoked!
       if (!hasPrompt) {
-        process.stdout.write(
-          JSON.stringify({
-            injectSteps: [],
-            terminationBehavior: 'terminate',
-          })
+        terminateWithMarkdown(
+          '🟢 **OMP Vibe Mode: ON (Director Active)** — 已禁用主会话直接执行工具（`edit_file` / `write_file` / `run_command` / `manage_task` / `search_web` / `generate_image`），仅保留 `read_file` 与 Worker 通信工具集。',
         );
         return;
       }
 
       // `/vibe <task>` or `/vibe on <task>` -> switch ON and proceed directly to the LLM call to work on <task>
       const promptSuffix = `\n\nFirst Director Objective from user:\n${parsedCmd.prompt}`;
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            {
-              systemMessage: {
-                systemMessage: `${DIRECTOR_SYSTEM_PROMPT}${promptSuffix}`,
-                metadata: {
-                  user_markdown:
-                    '🟢 **OMP Vibe Mode: ON (Director Active)** — 已禁用主会话直接执行工具（`edit_file` / `write_file` / `run_command` / `search_web`），已开放 Worker 通信工具集，开始编排任务。',
-                },
+      writeHookResponse({
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: `${DIRECTOR_SYSTEM_PROMPT}${promptSuffix}`,
+              metadata: {
+                user_markdown:
+                  '🟢 **OMP Vibe Mode: ON (Director Active)** — 已禁用主会话直接执行工具（`edit_file` / `write_file` / `run_command` / `manage_task` / `search_web` / `generate_image`），已开放 Worker 通信工具集，开始编排任务。',
               },
             },
-          ],
-          terminationBehavior: '',
-        })
-      );
+          },
+        ],
+        terminationBehavior: '',
+      });
       return;
     }
   }
@@ -424,77 +449,69 @@ function handlePreInvocation(input) {
         },
       });
     }
-    saveState(state);
+    state.sessions[convId] = session;
+    saveStateAtomic(state);
 
     steps.push({
       ephemeralMessage: `<vibe-mode-reminder>Vibe Mode is ON. You are the DIRECTOR. Direct edit/write/command tools are disabled by PreToolUse hook. Use ONLY \`read_file\` and Worker communication tools (\`invoke_subagent\` with \`vibe-fast\`/\`vibe-good\`, \`send_message\`, \`manage_subagents\`, or \`vibe_spawn\`/\`vibe_send\`/\`vibe_wait\`/\`vibe_kill\`/\`vibe_list\`). ${rosterNote}</vibe-mode-reminder>`,
     });
 
-    process.stdout.write(
-      JSON.stringify({
-        injectSteps: steps,
-      })
-    );
+    writeHookResponse({ injectSteps: steps });
     return;
   }
+
   // Prewalk steady-state (normal sessions only; the Vibe block above already returned).
-  // - justSwitched: deliver the implementation checklist once, then proceed to the LLM.
-  // - nudgePending: deliver the planning nudge with the task's first request.
-  // - prewalkNeedsTodo: remind once that todos must come before the first edit.
   {
     const pw = getPrewalk(session);
     if (pw.justSwitched) {
       session.prewalk.justSwitched = false;
       session.prewalk.done = true;
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            {
-              systemMessage: {
-                systemMessage: PREWALK_SWITCH_PROMPT(pw.into),
-                metadata: {
-                  user_markdown: `🔀 **Prewalk SWITCHED to \`${pw.into}\`** — planning edit landed; continuing in fast implementation mode.`,
-                },
+      saveStateAtomic(state);
+      writeHookResponse({
+        injectSteps: [
+          {
+            systemMessage: {
+              systemMessage: PREWALK_SWITCH_PROMPT(pw.into),
+              metadata: {
+                user_markdown: `🔀 **Prewalk SWITCHED to \`${pw.into}\`** — planning edit landed; continuing in fast implementation mode.`,
               },
             },
-          ],
-          terminationBehavior: '',
-        })
-      );
+          },
+        ],
+        terminationBehavior: '',
+      });
       return;
     }
     if (pw.armed && pw.nudgePending) {
       session.prewalk.nudgePending = false;
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [{ systemMessage: { systemMessage: PREWALK_PLAN_NUDGE(pw.into) } }],
-          terminationBehavior: '',
-        })
-      );
+      saveStateAtomic(state);
+      writeHookResponse({
+        injectSteps: [{ systemMessage: { systemMessage: PREWALK_PLAN_NUDGE(pw.into) } }],
+        terminationBehavior: '',
+      });
       return;
     }
     if (pw.armed && session.prewalkNeedsTodo) {
       session.prewalkNeedsTodo = false;
       state.sessions[convId] = session;
-      saveState(state);
-      process.stdout.write(
-        JSON.stringify({
-          injectSteps: [
-            { ephemeralMessage: '<prewalk-reminder>Prewalk is armed but no todos exist yet — create the ordered todo list via `manage_task` first; the handoff fires on the first edit AFTER todos.</prewalk-reminder>' },
-          ],
-        })
-      );
+      saveStateAtomic(state);
+      writeHookResponse({
+        injectSteps: [
+          {
+            ephemeralMessage:
+              '<prewalk-reminder>Prewalk is armed but no todos exist yet — create the ordered todo list via `manage_task` first; the handoff fires on the first edit AFTER todos.</prewalk-reminder>',
+          },
+        ],
+      });
       return;
     }
   }
 
-  saveState(state);
-
-  process.stdout.write(JSON.stringify({}));
+  state.sessions[convId] = session;
+  saveStateAtomic(state);
+  writeHookResponse({});
 }
 
 function resolveVibeMcpToolName(toolName, args) {
@@ -518,22 +535,26 @@ function handlePreToolUse(input) {
   const toolName = String(toolCall.name || '');
   const toolArgs = toolCall.args || {};
 
-  const state = loadState();
+  const loaded = loadStateDetailed();
+  if (!loaded.ok) {
+    console.error(`[vibe-hook] PreToolUse state unreadable (${loaded.path}): ${loaded.error}`);
+    writeHookResponse({ decision: 'allow' });
+    return;
+  }
+  const state = loaded.state;
 
   // 1. If this is a spawned Worker cascade, allow all normal coding tools, block recursive vibe tools
   if (convId && state.workers && state.workers[convId]) {
     const vibeTool = resolveVibeMcpToolName(toolName, toolArgs);
     if (vibeTool || toolName === 'invoke_subagent' || toolName === 'define_subagent') {
-      process.stdout.write(
-        JSON.stringify({
-          decision: 'deny',
-          reason:
-            'Worker sessions cannot spawn or control nested Vibe workers. Complete the assigned task directly using your coding tools.',
-        })
-      );
+      writeHookResponse({
+        decision: 'deny',
+        reason:
+          'Worker sessions cannot spawn or control nested Vibe workers. Complete the assigned task directly using your coding tools.',
+      });
       return;
     }
-    process.stdout.write(JSON.stringify({ decision: 'allow' }));
+    writeHookResponse({ decision: 'allow' });
     return;
   }
 
@@ -541,7 +562,7 @@ function handlePreToolUse(input) {
   const vibeTool = resolveVibeMcpToolName(toolName, toolArgs);
 
   if (vibeTool === 'vibe_mode' || vibeTool === 'vibe_prewalk') {
-    process.stdout.write(JSON.stringify({ decision: 'allow' }));
+    writeHookResponse({ decision: 'allow' });
     return;
   }
 
@@ -563,13 +584,11 @@ function handlePreToolUse(input) {
       if (toolName === 'define_subagent') {
         const subName = String(toolArgs.Name || '').toLowerCase().trim();
         if (subName === 'vibe-worker' || subName.includes('worker')) {
-          process.stdout.write(
-            JSON.stringify({
-              decision: 'deny',
-              reason:
-                '[OMP Vibe Mode] 严禁定义临时 "vibe-worker"。内置的 "vibe-fast"（Flash 轻量工作机）与 "vibe-good"（Pro 高智力工作机）已完全就绪，请直接通过 invoke_subagent 调用（TypeName 必须严格指定为 "vibe-fast" 或 "vibe-good"，上面的 Role 必须使用中文）。',
-            })
-          );
+          writeHookResponse({
+            decision: 'deny',
+            reason:
+              '[OMP Vibe Mode] 严禁定义临时 "vibe-worker"。内置的 "vibe-fast"（Flash 轻量工作机）与 "vibe-good"（Pro 高智力工作机）已完全就绪，请直接通过 invoke_subagent 调用（TypeName 必须严格指定为 "vibe-fast" 或 "vibe-good"，上面的 Role 必须使用中文）。',
+          });
           return;
         }
       }
@@ -581,7 +600,12 @@ function handlePreToolUse(input) {
         const overwrite = {};
 
         // Force TypeName to strictly be 'vibe-fast' or 'vibe-good' (never 'vibe-worker')
-        if (tName === 'vibe-worker' || tName === 'self' || !tName || (tName !== 'vibe-fast' && tName !== 'vibe-good')) {
+        if (
+          tName === 'vibe-worker' ||
+          tName === 'self' ||
+          !tName ||
+          (tName !== 'vibe-fast' && tName !== 'vibe-good')
+        ) {
           const isGood =
             model === 'pro' ||
             role.toLowerCase().includes('good') ||
@@ -601,41 +625,31 @@ function handlePreToolUse(input) {
         }
 
         if (Object.keys(overwrite).length > 0) {
-          process.stdout.write(
-            JSON.stringify({
-              decision: 'allow',
-              overwrite,
-            })
-          );
+          writeHookResponse({ decision: 'allow', overwrite });
           return;
         }
       }
-      process.stdout.write(JSON.stringify({ decision: 'allow' }));
+      writeHookResponse({ decision: 'allow' });
       return;
     }
 
-    process.stdout.write(
-      JSON.stringify({
-        decision: 'deny',
-        reason: `[OMP Vibe Mode — Director Tool Lock] Direct execution tool "${toolName}" is DISABLED while Vibe Mode is ON. As Director, you must NEVER edit files, write files, or run commands directly. Use ONLY \`read_file\` to verify files, and delegate all work to \`vibe-fast\` (flash) or \`vibe-good\` (pro) workers (or \`vibe_spawn\`/\`vibe_send\`).`,
-      })
-    );
+    writeHookResponse({
+      decision: 'deny',
+      reason: `[OMP Vibe Mode — Director Tool Lock] Direct execution tool "${toolName}" is DISABLED while Vibe Mode is ON. As Director, you must NEVER edit files, write files, or run commands directly. Use ONLY \`read_file\` to verify files, and delegate all work to \`vibe-fast\` (flash) or \`vibe-good\` (pro) workers (or \`vibe_spawn\`/\`vibe_send\`).`,
+    });
     return;
   }
 
   // 3. When Vibe Mode is OFF (Normal Mode)
   if (vibeTool && vibeTool !== 'vibe_mode' && vibeTool !== 'vibe_prewalk') {
-    process.stdout.write(
-      JSON.stringify({
-        decision: 'deny',
-        reason: `[OMP Vibe Mode] Worker tool "${vibeTool}" is CLOSED while Vibe Mode is OFF. Run \`/vibe on\` (or call \`vibe_mode\` with \`action: "on"\`) first to enter Director Mode and unlock worker communication tools.`,
-      })
-    );
+    writeHookResponse({
+      decision: 'deny',
+      reason: `[OMP Vibe Mode] Worker tool "${vibeTool}" is CLOSED while Vibe Mode is OFF. Run \`/vibe on\` (or call \`vibe_mode\` with \`action: "on"\`) first to enter Director Mode and unlock worker communication tools.`,
+    });
     return;
   }
+
   // 4. Prewalk gate (Normal Mode only — Vibe Mode returned above): observe, never block.
-  // `manage_task` opens the todo gate; the first `edit_file`/`write_file` after that
-  // consumes the one-shot handoff (the edit itself is still made by the planning model).
   if (convId && state.sessions && state.sessions[convId]) {
     const pwSession = state.sessions[convId];
     const pw = getPrewalk(pwSession);
@@ -643,16 +657,16 @@ function handlePreToolUse(input) {
       if (toolName === 'manage_task') {
         pwSession.prewalk.todoSeen = true;
         pwSession.updatedAt = Date.now();
-        saveState(state);
-        process.stdout.write(JSON.stringify({ decision: 'allow' }));
+        saveStateAtomic(state);
+        writeHookResponse({ decision: 'allow' });
         return;
       }
       if (toolName === 'edit_file' || toolName === 'write_file') {
         if (!pw.todoSeen) {
           pwSession.prewalkNeedsTodo = true;
           pwSession.updatedAt = Date.now();
-          saveState(state);
-          process.stdout.write(JSON.stringify({ decision: 'allow' }));
+          saveStateAtomic(state);
+          writeHookResponse({ decision: 'allow' });
           return;
         }
         pwSession.prewalk = {
@@ -661,25 +675,27 @@ function handlePreToolUse(input) {
           todoSeen: true,
           done: true,
           justSwitched: true,
+          armedAt: pw.armedAt,
           handedOffAt: Date.now(),
         };
         pwSession.updatedAt = Date.now();
-        saveState(state);
-        process.stdout.write(JSON.stringify({ decision: 'allow' }));
+        saveStateAtomic(state);
+        writeHookResponse({ decision: 'allow' });
         return;
       }
     }
   }
 
-  process.stdout.write(JSON.stringify({ decision: 'allow' }));
+  writeHookResponse({ decision: 'allow' });
 }
 
 const mode = process.argv[2];
-const input = await readStdinJson();
+const parsed = await readStdinJson();
+const input = parsed.data;
 if (mode === 'pre-invocation') {
   handlePreInvocation(input);
 } else if (mode === 'pre-tool') {
   handlePreToolUse(input);
 } else {
-  process.stdout.write(JSON.stringify({}));
+  writeHookResponse({});
 }

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import http from 'node:http';
 import https from 'node:https';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { Response } from 'sidecar_sdk';
 
@@ -24,13 +24,21 @@ const memCache = {
   fetchedAt: { compiled_tailwind: 0, jetbox: 0 },
 };
 
+const loggedWarnings = new Set();
+function logOnce(key, msg, err) {
+  if (loggedWarnings.has(key)) return;
+  loggedWarnings.add(key);
+  console.warn(`[agy2-assets] ${msg}`, err?.message || err || '');
+}
+
 function requestCss(urlStr, timeoutMs = 1200) {
-  return new Promise((resolve) => {
+  return new Promise((resolveResult) => {
     let url;
     try {
       url = new URL(urlStr);
-    } catch {
-      resolve(null);
+    } catch (err) {
+      logOnce(`bad-url:${urlStr}`, `Invalid candidate CSS URL "${urlStr}":`, err);
+      resolveResult(null);
       return;
     }
     const mod = url.protocol === 'https:' ? https : http;
@@ -47,7 +55,7 @@ function requestCss(urlStr, timeoutMs = 1200) {
         const ct = String(res.headers['content-type'] || '').toLowerCase();
         if (res.statusCode !== 200 || (ct && !ct.includes('css') && !ct.includes('text/'))) {
           res.resume();
-          resolve(null);
+          resolveResult(null);
           return;
         }
         const chunks = [];
@@ -55,23 +63,23 @@ function requestCss(urlStr, timeoutMs = 1200) {
         res.on('end', () => {
           const text = Buffer.concat(chunks).toString('utf8');
           if (!text || text.trimStart().startsWith('<')) {
-            resolve(null);
+            resolveResult(null);
             return;
           }
-          resolve(text);
+          resolveResult(text);
         });
       },
     );
-    req.on('error', () => resolve(null));
+    req.on('error', () => resolveResult(null));
     req.on('timeout', () => {
       req.destroy();
-      resolve(null);
+      resolveResult(null);
     });
     req.end();
   });
 }
 
-async function discoverCandidateOrigins() {
+async function discoverCandidateOrigins(hereDir = '') {
   const origins = [];
   const seen = new Set();
   const addOrigin = (o) => {
@@ -92,10 +100,16 @@ async function discoverCandidateOrigins() {
     }
   }
 
-  for (const p of [
-    join(homedir(), '.gemini', 'antigravity', 'ui_port.txt'),
-    'd:\\programme\\antigravity-api-stats\\ui_port.txt',
-  ]) {
+  const portFiles = [];
+  if (process.env.ANTIGRAVITY_UI_PORT_FILE) {
+    portFiles.push(process.env.ANTIGRAVITY_UI_PORT_FILE);
+  }
+  portFiles.push(join(homedir(), '.gemini', 'antigravity', 'ui_port.txt'));
+  if (hereDir) {
+    portFiles.push(resolve(hereDir, '..', '..', '..', '..', 'ui_port.txt'));
+  }
+
+  for (const p of portFiles) {
     try {
       if (!existsSync(p)) continue;
       const raw = readFileSync(p, 'utf8').trim();
@@ -105,35 +119,41 @@ async function discoverCandidateOrigins() {
         addOrigin(`https://127.0.0.1:${portNum}`);
         addOrigin(`http://127.0.0.1:${portNum + 1}`);
       }
-    } catch {}
+    } catch (err) {
+      logOnce(`port-file:${p}`, `Failed reading ui_port file "${p}":`, err);
+    }
   }
 
-  try {
-    const [{ stdout: taskOut }, { stdout: netOut }] = await Promise.all([
-      execFileAsync('tasklist', ['/FI', 'IMAGENAME eq language_server.exe', '/FO', 'CSV', '/NH'], { timeout: 2500 }),
-      execFileAsync('netstat', ['-ano'], { timeout: 2500 }),
-    ]);
-    const pids = new Set();
-    for (const line of taskOut.split(/\r?\n/)) {
-      const m = line.match(/"language_server\.exe","(\d+)"/i);
-      if (m) pids.add(m[1]);
-    }
-    if (pids.size > 0) {
-      for (const line of netOut.split(/\r?\n/)) {
-        const parts = line.trim().split(/\s+/);
-        if (
-          parts.length >= 5 &&
-          parts[1]?.startsWith('127.0.0.1:') &&
-          parts[3] === 'LISTENING' &&
-          pids.has(parts[4])
-        ) {
-          const port = parts[1].split(':')[1];
-          addOrigin(`http://127.0.0.1:${port}`);
-          addOrigin(`https://127.0.0.1:${port}`);
+  if (process.platform === 'win32') {
+    try {
+      const [{ stdout: taskOut }, { stdout: netOut }] = await Promise.all([
+        execFileAsync('tasklist', ['/FI', 'IMAGENAME eq language_server.exe', '/FO', 'CSV', '/NH'], { timeout: 2500 }),
+        execFileAsync('netstat', ['-ano'], { timeout: 2500 }),
+      ]);
+      const pids = new Set();
+      for (const line of taskOut.split(/\r?\n/)) {
+        const m = line.match(/"language_server\.exe","(\d+)"/i);
+        if (m) pids.add(m[1]);
+      }
+      if (pids.size > 0) {
+        for (const line of netOut.split(/\r?\n/)) {
+          const parts = line.trim().split(/\s+/);
+          if (
+            parts.length >= 5 &&
+            parts[1]?.startsWith('127.0.0.1:') &&
+            parts[3] === 'LISTENING' &&
+            pids.has(parts[4])
+          ) {
+            const port = parts[1].split(':')[1];
+            addOrigin(`http://127.0.0.1:${port}`);
+            addOrigin(`https://127.0.0.1:${port}`);
+          }
         }
       }
+    } catch (err) {
+      logOnce('win-probe', 'Failed probing local language_server ports:', err);
     }
-  } catch {}
+  }
 
   return origins;
 }
@@ -148,7 +168,8 @@ function readDiskCache(key, ignoreAge = false) {
     }
     const text = readFileSync(file, 'utf8');
     return text || null;
-  } catch {
+  } catch (err) {
+    logOnce(`read-cache:${key}`, `Failed reading CSS cache "${file}":`, err);
     return null;
   }
 }
@@ -157,25 +178,29 @@ function writeDiskCache(key, text) {
   try {
     mkdirSync(CACHE_DIR, { recursive: true });
     writeFileSync(join(CACHE_DIR, `${key}.css`), text, 'utf8');
-  } catch {}
+  } catch (err) {
+    logOnce(`write-cache:${key}`, `Failed writing CSS cache for "${key}":`, err);
+  }
 }
 
 const inflightFetch = new Map();
 
-export async function getAgy2Css(key) {
+export async function getAgy2Css(key, hereDir = '') {
   const assetPath = ASSET_PATHS[key];
-  if (!assetPath) return '/* unknown agy2 asset */\n';
+  if (!assetPath) {
+    return { css: '', status: 'not-found' };
+  }
 
   const now = Date.now();
   if (memCache[key] && now - memCache.fetchedAt[key] < CACHE_TTL_MS) {
-    return memCache[key];
+    return { css: memCache[key], status: 'mem-cache' };
   }
 
   const freshDisk = readDiskCache(key, false);
   if (freshDisk) {
     memCache[key] = freshDisk;
     memCache.fetchedAt[key] = now;
-    return freshDisk;
+    return { css: freshDisk, status: 'disk-cache' };
   }
 
   if (inflightFetch.has(key)) {
@@ -190,34 +215,40 @@ export async function getAgy2Css(key) {
           memCache[key] = body;
           memCache.fetchedAt[key] = Date.now();
           writeDiskCache(key, body);
-          return body;
+          return { css: body, status: 'live' };
         }
         memCache.origin = null;
       }
 
-      const origins = await discoverCandidateOrigins();
-      const probes = origins.map(async (origin) => {
-        const body = await requestCss(`${origin}${assetPath}`, 900);
-        if (!body) throw new Error('miss');
-        return { origin, body };
-      });
+      const origins = await discoverCandidateOrigins(hereDir);
+      if (origins.length > 0) {
+        const probes = origins.map(async (origin) => {
+          const body = await requestCss(`${origin}${assetPath}`, 900);
+          if (!body) throw new Error('miss');
+          return { origin, body };
+        });
 
-      try {
-        const winner = await Promise.any(probes);
-        memCache.origin = winner.origin;
-        memCache[key] = winner.body;
-        memCache.fetchedAt[key] = Date.now();
-        writeDiskCache(key, winner.body);
-        return winner.body;
-      } catch {}
+        try {
+          const winner = await Promise.any(probes);
+          memCache.origin = winner.origin;
+          memCache[key] = winner.body;
+          memCache.fetchedAt[key] = Date.now();
+          writeDiskCache(key, winner.body);
+          return { css: winner.body, status: 'live' };
+        } catch (err) {
+          logOnce(`probe-miss:${key}`, `Host CSS "${key}" unreachable across ${origins.length} candidate origins:`, err);
+        }
+      }
 
       const staleDisk = readDiskCache(key, true);
       if (staleDisk) {
         memCache[key] = staleDisk;
         memCache.fetchedAt[key] = Date.now();
-        return staleDisk;
+        return { css: staleDisk, status: 'stale-cache' };
       }
-      return `/* antigravity 2 ${key}.css offline fallback */\n`;
+
+      logOnce(`offline:${key}`, `Host CSS "${key}" unavailable; serving standalone minimal stylesheet.`);
+      return { css: `/* agy2 host asset "${key}" unavailable (standalone mode) */\n`, status: 'unavailable' };
     } finally {
       inflightFetch.delete(key);
     }
@@ -231,32 +262,41 @@ export function registerAgy2UiRoutes(app, hereDir) {
   const readAsset = (name) => readFileSync(join(hereDir, name), 'utf8');
 
   app.page('/agy2/theme.js', () => new Response(readAsset('agy2-theme.js'), {
-    contentType: 'application/javascript',
+    contentType: 'application/javascript; charset=utf-8',
     headers: { 'Cache-Control': 'no-cache' },
   }));
 
   app.api('/agy2/ui.css', () => new Response(readAsset('agy2-ui.css'), {
-    contentType: 'text/css',
+    contentType: 'text/css; charset=utf-8',
     headers: { 'Cache-Control': 'no-cache' },
   }), 'GET');
 
   app.api('/agy2/compiled_tailwind.css', async () => {
-    const css = await getAgy2Css('compiled_tailwind');
+    const { css, status } = await getAgy2Css('compiled_tailwind', hereDir);
     return new Response(css, {
       contentType: 'text/css; charset=utf-8',
-      headers: { 'Cache-Control': 'max-age=60' },
+      headers: {
+        'Cache-Control': status === 'unavailable' ? 'no-store' : 'max-age=60',
+        'X-Agy2-Asset-Status': status,
+      },
     });
   }, 'GET');
 
   app.api('/agy2/jetbox.css', async () => {
-    const css = await getAgy2Css('jetbox');
+    const { css, status } = await getAgy2Css('jetbox', hereDir);
     return new Response(css, {
       contentType: 'text/css; charset=utf-8',
-      headers: { 'Cache-Control': 'max-age=60' },
+      headers: {
+        'Cache-Control': status === 'unavailable' ? 'no-store' : 'max-age=60',
+        'X-Agy2-Asset-Status': status,
+      },
     });
   }, 'GET');
 
-  setTimeout(() => {
-    Promise.allSettled([getAgy2Css('compiled_tailwind'), getAgy2Css('jetbox')]);
+  const warmupTimer = setTimeout(() => {
+    Promise.allSettled([getAgy2Css('compiled_tailwind', hereDir), getAgy2Css('jetbox', hereDir)]);
   }, 150);
+  if (typeof warmupTimer.unref === 'function') {
+    warmupTimer.unref();
+  }
 }

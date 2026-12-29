@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -34,9 +34,19 @@ const app = new SidecarApp();
 // ---------------------------------------------------------------------------
 const readLocal = (name) => readFileSync(join(HERE, name), 'utf8');
 
-app.page('/', () => new Response(readLocal('index.html'), { contentType: 'text/html', headers: { 'Cache-Control': 'no-cache' } }));
-app.page('/app.js', () => new Response(readLocal('app.js'), { contentType: 'application/javascript', headers: { 'Cache-Control': 'no-cache' } }));
-app.api('/styles.css', () => new Response(readLocal('styles.css'), { contentType: 'text/css', headers: { 'Cache-Control': 'no-cache' } }), 'GET');
+app.page('/', () => new Response(readLocal('index.html'), { contentType: 'text/html; charset=utf-8', headers: { 'Cache-Control': 'no-cache' } }));
+app.page('/app.js', () => new Response(readLocal('app.js'), { contentType: 'application/javascript; charset=utf-8', headers: { 'Cache-Control': 'no-cache' } }));
+app.api('/styles.css', () => new Response(readLocal('styles.css'), { contentType: 'text/css; charset=utf-8', headers: { 'Cache-Control': 'no-cache' } }), 'GET');
+app.api('/favicon.ico', () => {
+  const logoPath = resolve(HERE, '..', '..', 'assets', 'logo.svg');
+  if (existsSync(logoPath)) {
+    return new Response(readFileSync(logoPath, 'utf8'), {
+      contentType: 'image/svg+xml; charset=utf-8',
+      headers: { 'Cache-Control': 'max-age=3600' },
+    });
+  }
+  return new Response('', { status: 204 });
+}, 'GET');
 registerAgy2UiRoutes(app, HERE);
 
 // ---------------------------------------------------------------------------
@@ -300,7 +310,39 @@ async function callRpc(method, body = {}, retried = false) {
 // Helpers & Model Label Resolution
 // ---------------------------------------------------------------------------
 
-const WORKSPACE_DIR = 'd:\\programme\\antigravity-api-stats';
+function resolveWorkspaceDir() {
+  const envDir = (process.env.AGY_STATS_DIR || '').trim();
+  if (envDir) return envDir;
+
+  const candidates = [];
+  const add = (dir) => {
+    const clean = String(dir || '').trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+  const markerPath = join(HERE, '.workspace-root');
+  if (existsSync(markerPath)) {
+    try {
+      add(readFileSync(markerPath, 'utf8').trim());
+    } catch (err) {
+      console.warn('[sidecar] Failed reading .workspace-root:', err.message);
+    }
+  }
+  add(resolve(HERE, '..', '..', '..', '..'));
+  add(process.cwd());
+
+  for (const dir of candidates) {
+    if (
+      existsSync(join(dir, 'collect.py')) ||
+      existsSync(join(dir, 'stats.json')) ||
+      existsSync(join(dir, 'model_map.json'))
+    ) {
+      return dir;
+    }
+  }
+  return join(homedir(), '.gemini', 'antigravity');
+}
+
+const WORKSPACE_DIR = resolveWorkspaceDir();
 let cachedModelMap = {};
 let modelMapLoadedAt = 0;
 
@@ -390,18 +432,28 @@ function getLatestConversationId() {
       .map((f) => ({ name: f, time: statSync(join(convDir, f)).mtimeMs }))
       .sort((a, b) => b.time - a.time);
     return files[0] ? files[0].name.replace(/\.db(-wal)?$/, '') : null;
-  } catch {
+  } catch (err) {
+    console.warn('[sidecar] Failed reading conversations dir:', err.message);
     return null;
   }
 }
 
 // GET /api/status
 app.api('/api/status', async () => {
-  const auth = await getLanguageServerAuth().catch(() => null);
+  let auth = null;
+  let authError = null;
+  try {
+    auth = await getLanguageServerAuth();
+  } catch (err) {
+    authError = err.message;
+    console.warn('[sidecar] Status auth check failed:', err.message);
+  }
   return {
     ok: true,
     uptimeSeconds: Math.round((Date.now() - STARTED_AT) / 1000),
-    languageServer: auth ? { connected: true, port: auth.port } : { connected: false },
+    languageServer: auth
+      ? { connected: true, port: auth.port }
+      : { connected: false, ...(authError ? { error: authError } : {}) },
     latestConversationId: getLatestConversationId(),
     timestamp: new Date().toISOString(),
   };
@@ -972,6 +1024,8 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
         modelKey: pricing.key,
         modelName: pricing.name,
         unitPrice: { input: pricing.input, cacheRead: pricing.cacheRead, output: pricing.output },
+        input: r.in_tok,
+        cache: r.cache_tok,
         nonCache: r.in_tok + r.out_tok,
         total: r.in_tok + r.cache_tok + r.out_tok,
         output: r.out_tok,
@@ -991,6 +1045,8 @@ async function collectWindowUsageEvents(sinceMs, modelMap = {}) {
 }
 
 function summarizeWindowUsage(events, poolKey, startMs, endMs) {
+  let input = 0;
+  let cache = 0;
   let nonCache = 0;
   let total = 0;
   let output = 0;
@@ -1005,6 +1061,8 @@ function summarizeWindowUsage(events, poolKey, startMs, endMs) {
   for (const e of events) {
     if (e.pool === poolKey && e.ts >= startMs && e.ts <= endMs) {
       if (e.convId) sessionIds.add(e.convId);
+      input += e.input || 0;
+      cache += e.cache || 0;
       nonCache += e.nonCache;
       total += e.total;
       output += e.output;
@@ -1021,6 +1079,8 @@ function summarizeWindowUsage(events, poolKey, startMs, endMs) {
           name: e.modelName || mKey,
           calls: 0,
           costUsd: 0,
+          input: 0,
+          cache: 0,
           nonCache: 0,
           unitPrice: e.unitPrice || null,
         });
@@ -1028,15 +1088,24 @@ function summarizeWindowUsage(events, poolKey, startMs, endMs) {
       const entry = byModelMap.get(mKey);
       entry.calls += 1;
       entry.costUsd += e.costUsd || 0;
+      entry.input += e.input || 0;
+      entry.cache += e.cache || 0;
       entry.nonCache += e.nonCache;
     }
   }
 
   const byModel = Array.from(byModelMap.values())
-    .map((m) => ({ ...m, costUsd: Number(m.costUsd.toFixed(4)) }))
+    .map((m) => ({
+      ...m,
+      costUsd: Number(m.costUsd.toFixed(4)),
+      cacheRate: calcCacheRate(m.input, m.cache),
+    }))
     .sort((a, b) => b.costUsd - a.costUsd);
 
   return {
+    input,
+    cache,
+    cacheRate: calcCacheRate(input, cache),
     nonCache,
     total,
     output,
@@ -1687,7 +1756,9 @@ function extractSubagentRefsFromTrajectory(traj) {
               }
             }
           }
-        } catch {}
+        } catch (err) {
+          console.warn('[sidecar] Failed parsing swarm tool result JSON:', err.message);
+        }
       }
     }
   }
@@ -1745,6 +1816,246 @@ function getTrajectoryDisplayMeta(id, summaryInfo, trajMeta, fallbackRef, isMain
   };
 }
 
+function calcCacheRate(inputTokens, cacheTokens) {
+  const inTok = Number(inputTokens) || 0;
+  const caTok = Number(cacheTokens) || 0;
+  const promptTotal = inTok + caTok;
+  return promptTotal > 0 ? Number(((caTok / promptTotal) * 100).toFixed(1)) : null;
+}
+
+function calcPercentile(sorted, p) {
+  if (!sorted || sorted.length === 0) return null;
+  if (sorted.length === 1) return sorted[0];
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
+function classifyCallTps({ callKey, model, outTok, thinkTok, respTok, ttftSec, streamSec, retries, ts, seq }) {
+  const safeTtft = ttftSec != null && ttftSec > 0 ? ttftSec : null;
+  const safeStream = streamSec != null && streamSec > 0 ? streamSec : null;
+  const totalElapsed = (safeTtft || 0) + (safeStream || 0);
+  if (outTok <= 0 || totalElapsed <= 0) return null;
+
+  const e2eTps = outTok / totalElapsed;
+  const rawStreamTps = safeStream != null ? outTok / safeStream : null;
+
+  let looksBuffered = false;
+  let bufferReason = '';
+
+  if (safeStream == null) {
+    looksBuffered = true;
+    bufferReason = 'single_chunk';
+  } else if (safeStream < 0.5) {
+    looksBuffered = true;
+    bufferReason = 'short_stream';
+  } else if (rawStreamTps > 600) {
+    looksBuffered = true;
+    bufferReason = 'burst_cap';
+  } else if (safeTtft != null && safeStream < safeTtft * 0.25 && rawStreamTps > 250) {
+    looksBuffered = true;
+    bufferReason = 'ttft_buffered';
+  } else if (
+    thinkTok > 0 &&
+    thinkTok > respTok * 1.5 &&
+    safeTtft != null &&
+    safeTtft >= 3.0 &&
+    safeStream < safeTtft * 0.35 &&
+    rawStreamTps > 180
+  ) {
+    looksBuffered = true;
+    bufferReason = 'thinking_buffered';
+  } else if (
+    thinkTok > 0 &&
+    respTok > 0 &&
+    safeTtft != null &&
+    safeTtft >= 2.0 &&
+    rawStreamTps > 220
+  ) {
+    const respOnlyTps = respTok / safeStream;
+    if (respOnlyTps < 180 && rawStreamTps > respOnlyTps * 2.5) {
+      looksBuffered = true;
+      bufferReason = 'thinking_buffered';
+    }
+  }
+
+  return {
+    callKey,
+    model,
+    outTok,
+    thinkTok,
+    respTok,
+    ttftSec: safeTtft,
+    streamSec: safeStream,
+    totalElapsed,
+    rawStreamTps,
+    e2eTps,
+    looksBuffered,
+    bufferReason,
+    isSteady: !looksBuffered && safeStream >= 1.0 && outTok >= 50 && retries === 0,
+    isRelaxedSteady: !looksBuffered && safeStream >= 0.8 && outTok >= 30,
+    retries,
+    ts: ts || 0,
+    seq: seq || 0,
+  };
+}
+
+function summarizeTpsSamples(samples = []) {
+  const outlierKeys = new Set();
+  const candidatesByModel = new Map();
+
+  for (const s of samples) {
+    if (!s.looksBuffered && s.rawStreamTps != null) {
+      const m = s.model || 'Unknown';
+      if (!candidatesByModel.has(m)) candidatesByModel.set(m, []);
+      candidatesByModel.get(m).push(s);
+    }
+  }
+
+  // 分模型自适应离群尖峰过滤（防止单次 TCP/服务端缓冲刷盘拉高均值与峰值，同时不误伤 Fast 模型）
+  for (const group of candidatesByModel.values()) {
+    if (group.length < 3) continue;
+    const sorted = group.map((x) => x.rawStreamTps).sort((a, b) => a - b);
+    const med = calcPercentile(sorted, 0.5);
+    let upperBound;
+    if (group.length >= 4) {
+      const q1 = calcPercentile(sorted, 0.25);
+      const q3 = calcPercentile(sorted, 0.75);
+      const iqr = Math.max(0, q3 - q1);
+      upperBound = Math.max(med * 2.4, q3 + 2.5 * iqr, med + 100);
+    } else {
+      upperBound = Math.max(med * 2.8, med + 140);
+    }
+    for (const s of group) {
+      if (s.rawStreamTps > upperBound) {
+        outlierKeys.add(s.callKey);
+      }
+    }
+  }
+
+  const createBucket = () => ({
+    cleanOut: 0,
+    cleanSec: 0,
+    cleanList: [],
+    steadyList: [],
+    relaxedSteadyList: [],
+    e2eOut: 0,
+    e2eElapsed: 0,
+    cleanCount: 0,
+    bufferedCount: 0,
+    outlierCount: 0,
+  });
+
+  const overall = createBucket();
+  const byModelRaw = new Map();
+  const verdicts = new Map();
+
+  let latestSample = null;
+  let latestVerdict = null;
+
+  for (const s of samples) {
+    const m = s.model || 'Unknown';
+    if (!byModelRaw.has(m)) byModelRaw.set(m, createBucket());
+    const mb = byModelRaw.get(m);
+
+    overall.e2eOut += s.outTok;
+    overall.e2eElapsed += s.totalElapsed;
+    mb.e2eOut += s.outTok;
+    mb.e2eElapsed += s.totalElapsed;
+
+    const isOutlier = outlierKeys.has(s.callKey);
+    const isCleanStream = !s.looksBuffered && !isOutlier && s.rawStreamTps != null;
+
+    let callTps = null;
+    let tpsBuffered = false;
+    let tpsOutlier = false;
+    let reason = s.bufferReason || '';
+
+    if (isCleanStream) {
+      callTps = Number(s.rawStreamTps.toFixed(1));
+      for (const b of [overall, mb]) {
+        b.cleanOut += s.outTok;
+        b.cleanSec += s.streamSec;
+        b.cleanList.push(s.rawStreamTps);
+        if (s.isSteady) b.steadyList.push(s.rawStreamTps);
+        if (s.isRelaxedSteady) b.relaxedSteadyList.push(s.rawStreamTps);
+        b.cleanCount += 1;
+      }
+    } else {
+      tpsBuffered = true;
+      tpsOutlier = isOutlier;
+      if (isOutlier && !reason) reason = 'spike_outlier';
+      callTps = Number(s.e2eTps.toFixed(1));
+      for (const b of [overall, mb]) {
+        b.bufferedCount += 1;
+        if (isOutlier) b.outlierCount += 1;
+      }
+    }
+
+    const verdict = {
+      tps: callTps,
+      tpsBuffered,
+      tpsOutlier,
+      bufferReason: reason,
+      rawStreamTps: s.rawStreamTps != null ? Number(s.rawStreamTps.toFixed(1)) : null,
+      e2eTps: Number(s.e2eTps.toFixed(1)),
+    };
+    verdicts.set(s.callKey, verdict);
+
+    if (
+      !latestSample ||
+      s.ts > latestSample.ts ||
+      (s.ts === latestSample.ts && s.seq >= latestSample.seq)
+    ) {
+      latestSample = s;
+      latestVerdict = verdict;
+    }
+  }
+
+  const finalizeBucket = (b) => {
+    const cleanSorted = [...b.cleanList].sort((a, bVal) => a - bVal);
+    const streamAvg = b.cleanSec > 0 && b.cleanOut > 0 ? b.cleanOut / b.cleanSec : null;
+    const e2eAvg = b.e2eElapsed > 0 && b.e2eOut > 0 ? b.e2eOut / b.e2eElapsed : null;
+    const tpsP50 = cleanSorted.length ? calcPercentile(cleanSorted, 0.5) : null;
+    const peakSource = b.steadyList.length
+      ? b.steadyList
+      : b.relaxedSteadyList.length
+        ? b.relaxedSteadyList
+        : b.cleanList;
+    const peakVal = peakSource.length ? Math.max(...peakSource) : e2eAvg;
+    const effectiveAvg = streamAvg != null ? streamAvg : e2eAvg;
+    const estimated = streamAvg == null && e2eAvg != null;
+
+    return {
+      tpsAvg: effectiveAvg != null ? Number(effectiveAvg.toFixed(1)) : null,
+      tpsStreamAvg: streamAvg != null ? Number(streamAvg.toFixed(1)) : null,
+      tpsE2e: e2eAvg != null ? Number(e2eAvg.toFixed(1)) : null,
+      tpsP50: tpsP50 != null ? Number(tpsP50.toFixed(1)) : null,
+      tpsPeak: peakVal != null ? Number(peakVal.toFixed(1)) : null,
+      tpsEstimated: estimated,
+      tpsSamples: b.cleanCount,
+      tpsBufferedCount: b.bufferedCount,
+      tpsOutlierCount: b.outlierCount,
+    };
+  };
+
+  const overallStats = finalizeBucket(overall);
+  const byModel = {};
+  for (const [m, b] of byModelRaw.entries()) {
+    byModel[m] = finalizeBucket(b);
+  }
+
+  return {
+    ...overallStats,
+    tpsLast: latestVerdict ? latestVerdict.tps : null,
+    tpsLastEstimated: latestVerdict ? Boolean(latestVerdict.tpsBuffered) : false,
+    byModel,
+    verdicts,
+  };
+}
+
 function createEmptyRawAccumulators() {
   return {
     input: 0,
@@ -1766,14 +2077,8 @@ function createEmptyRawAccumulators() {
     ttfts: [],
     streamSecs: [],
     totalLatSecs: [],
-    validStreamTpsList: [],
-    steadyStreamTpsList: [],
-    validStreamOutSum: 0,
-    validStreamSecSum: 0,
-    e2eOutSum: 0,
-    e2eElapsedSum: 0,
+    tpsSamples: [],
     lastTtft: null,
-    lastTps: null,
     lastCallTs: 0,
     modelDetailsRaw: {},
     toolMap: new Map(),
@@ -1832,39 +2137,14 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
     }
 
     const streamSec = parseSeconds(cm.streamingDuration);
-    let callTps = null;
-    let tpsBuffered = false;
-    let isValidStream = false;
     if (streamSec != null && streamSec > 0) {
       acc.streamSecs.push(streamSec);
-      const totalElapsed = ttftSec != null ? ttftSec + streamSec : streamSec;
-      if (ttftSec != null) acc.totalLatSecs.push(totalElapsed);
-      if (outTok > 0) {
-        acc.e2eOutSum += outTok;
-        acc.e2eElapsedSum += totalElapsed;
-        const rawStreamTps = outTok / streamSec;
-        // 过滤服务端缓冲/工具调用瞬时刷盘导致的虚高流式 TPS（例如 ttft=28s, stream=0.7s, out=7753）
-        const looksBuffered =
-          streamSec < 0.5 ||
-          rawStreamTps > 800 ||
-          (ttftSec != null && rawStreamTps > 450 && streamSec < ttftSec * 0.2);
-
-        if (!looksBuffered) {
-          isValidStream = true;
-          callTps = Number(rawStreamTps.toFixed(1));
-          acc.validStreamOutSum += outTok;
-          acc.validStreamSecSum += streamSec;
-          acc.validStreamTpsList.push(callTps);
-          if (streamSec >= 1.0 && outTok >= 50) {
-            acc.steadyStreamTpsList.push(callTps);
-          }
-          acc.lastTps = callTps;
-        } else if (totalElapsed > 0) {
-          tpsBuffered = true;
-          callTps = Number((outTok / totalElapsed).toFixed(1));
-          acc.lastTps = callTps;
-        }
-      }
+    }
+    const totalElapsed =
+      (ttftSec != null && ttftSec > 0 ? ttftSec : 0) +
+      (streamSec != null && streamSec > 0 ? streamSec : 0);
+    if (ttftSec != null && totalElapsed > 0) {
+      acc.totalLatSecs.push(totalElapsed);
     }
     if (callTs >= acc.lastCallTs) acc.lastCallTs = callTs;
 
@@ -1875,6 +2155,23 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
     const callCostUsd =
       (inTok * pricing.input + cacheTok * pricing.cacheRead + outTok * pricing.output) / 1e6;
     acc.costUsd += callCostUsd;
+
+    const callKey = `${conversationId}:${acc.calls}`;
+    const tpsSample = classifyCallTps({
+      callKey,
+      model: modelName,
+      outTok,
+      thinkTok,
+      respTok,
+      ttftSec,
+      streamSec,
+      retries: callRetries,
+      ts: callTs,
+      seq: acc.calls,
+    });
+    if (tpsSample) {
+      acc.tpsSamples.push(tpsSample);
+    }
 
     const callSum = inTok + cacheTok + outTok;
     if (!acc.modelDetailsRaw[modelName]) {
@@ -1887,8 +2184,6 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
         thinking: 0,
         total: 0,
         costUsd: 0,
-        _streamOut: 0,
-        _streamSec: 0,
       };
     }
     const md = acc.modelDetailsRaw[modelName];
@@ -1900,10 +2195,6 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
     md.thinking += thinkTok;
     md.total += callSum;
     md.costUsd += callCostUsd;
-    if (isValidStream) {
-      md._streamOut += outTok;
-      md._streamSec += streamSec;
-    }
 
     const cwm = cm.chatStartMetadata?.contextWindowMetadata || {};
     const cu = Number(cwm.estimatedTokensUsed) || 0;
@@ -1918,18 +2209,26 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
     }
 
     acc.recentCalls.push({
+      callKey,
       model: modelName,
       input: inTok,
       cache: cacheTok,
+      cacheRate: calcCacheRate(inTok, cacheTok),
       output: outTok,
       responseOutput: respTok,
       thinking: thinkTok,
       ttftMs: ttftSec != null ? Math.round(ttftSec * 1000) : null,
       streamMs: streamSec != null ? Math.round(streamSec * 1000) : null,
-      tps: callTps,
-      tpsBuffered,
+      tps: tpsSample
+        ? Number((tpsSample.looksBuffered ? tpsSample.e2eTps : tpsSample.rawStreamTps).toFixed(1))
+        : null,
+      tpsE2e: tpsSample ? Number(tpsSample.e2eTps.toFixed(1)) : null,
+      tpsBuffered: tpsSample ? tpsSample.looksBuffered : false,
+      tpsOutlier: false,
+      tpsBufferReason: tpsSample ? tpsSample.bufferReason : '',
       retries: callRetries,
       ts: callTs,
+      seq: acc.calls,
       agentId: conversationId,
       agentName: agentMeta.name || '主代理',
       isSubagent: Boolean(agentMeta.isSubagent),
@@ -1979,7 +2278,7 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
       recordTool(md.toolCall.name, durMs, isErr);
     } else if (Array.isArray(md.toolCalls)) {
       for (const tc of md.toolCalls) {
-        recordTool(tc?.name || 'unknown', null, isErr);
+        recordTool(tc?.name || '(未命名工具)', null, isErr);
       }
     }
   }
@@ -2020,23 +2319,31 @@ function analyzeTrajectory(conversationId, raw, modelMap, agentMeta = {}) {
 }
 
 function finalizeStatsView(acc, context, contextBreakdown) {
+  const tpsSummary = summarizeTpsSamples(acc.tpsSamples);
+
   const models = {};
   const modelDetails = {};
   for (const [mName, rawMd] of Object.entries(acc.modelDetailsRaw)) {
+    const mTps = tpsSummary.byModel[mName] || {};
     models[mName] = rawMd.total;
     modelDetails[mName] = {
       calls: rawMd.calls,
       input: rawMd.input,
       cache: rawMd.cache,
+      cacheRate: calcCacheRate(rawMd.input, rawMd.cache),
       output: rawMd.output,
       responseOutput: rawMd.responseOutput,
       thinking: rawMd.thinking,
       total: rawMd.total,
       costUsd: Number(rawMd.costUsd.toFixed(4)),
-      tpsAvg:
-        rawMd._streamSec > 0 && rawMd._streamOut > 0
-          ? Number((rawMd._streamOut / rawMd._streamSec).toFixed(1))
-          : null,
+      tpsAvg: mTps.tpsAvg ?? null,
+      tpsStreamAvg: mTps.tpsStreamAvg ?? null,
+      tpsE2e: mTps.tpsE2e ?? null,
+      tpsP50: mTps.tpsP50 ?? null,
+      tpsPeak: mTps.tpsPeak ?? null,
+      tpsEstimated: Boolean(mTps.tpsEstimated),
+      tpsSamples: mTps.tpsSamples || 0,
+      tpsBufferedCount: mTps.tpsBufferedCount || 0,
     };
   }
 
@@ -2051,22 +2358,14 @@ function finalizeStatsView(acc, context, contextBreakdown) {
     .sort((a, b) => b.count - a.count);
 
   const sorted = [...acc.ttfts].sort((a, b) => a - b);
-  const at = (arr, p) =>
-    arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : null;
   const avgOf = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : null);
 
   const avgTtft = avgOf(sorted);
+  const p50Ttft = calcPercentile(sorted, 0.5);
+  const p90Ttft = calcPercentile(sorted, 0.9);
   const avgStream = avgOf(acc.streamSecs);
   const totalStreamSec = acc.streamSecs.reduce((a, b) => a + b, 0);
   const avgTotalLat = avgOf(acc.totalLatSecs);
-  const avgTps =
-    acc.validStreamSecSum > 0 && acc.validStreamOutSum > 0
-      ? acc.validStreamOutSum / acc.validStreamSecSum
-      : acc.e2eElapsedSum > 0 && acc.e2eOutSum > 0
-        ? acc.e2eOutSum / acc.e2eElapsedSum
-        : null;
-  const peakSource = acc.steadyStreamTpsList.length ? acc.steadyStreamTpsList : acc.validStreamTpsList;
-  const peakTps = peakSource.length ? Math.max(...peakSource) : avgTps;
 
   const totalTokens = acc.input + acc.cache + acc.output;
   const durationSec =
@@ -2075,8 +2374,21 @@ function finalizeStatsView(acc, context, contextBreakdown) {
       : null;
 
   const recentCalls = [...acc.recentCalls]
-    .sort((a, b) => (b.ts || 0) - (a.ts || 0))
-    .slice(0, 12);
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0) || (b.seq || 0) - (a.seq || 0))
+    .slice(0, 12)
+    .map(({ callKey, seq, ...rc }) => {
+      const v = callKey ? tpsSummary.verdicts.get(callKey) : null;
+      if (!v) return rc;
+      return {
+        ...rc,
+        tps: v.tps,
+        tpsE2e: v.e2eTps,
+        tpsRawStream: v.rawStreamTps,
+        tpsBuffered: v.tpsBuffered,
+        tpsOutlier: v.tpsOutlier,
+        tpsBufferReason: v.bufferReason,
+      };
+    });
 
   return {
     callsCount: acc.calls,
@@ -2086,6 +2398,7 @@ function finalizeStatsView(acc, context, contextBreakdown) {
     tokens: {
       input: acc.input,
       cache: acc.cache,
+      cacheRate: calcCacheRate(acc.input, acc.cache),
       output: acc.output,
       responseOutput: acc.responseOutput,
       thinking: acc.thinking,
@@ -2095,16 +2408,24 @@ function finalizeStatsView(acc, context, contextBreakdown) {
     contextBreakdown,
     latency: {
       lastMs: acc.lastTtft != null ? Math.round(acc.lastTtft * 1000) : null,
-      p50Ms: at(sorted, 0.5) != null ? Math.round(at(sorted, 0.5) * 1000) : null,
-      p90Ms: at(sorted, 0.9) != null ? Math.round(at(sorted, 0.9) * 1000) : null,
+      p50Ms: p50Ttft != null ? Math.round(p50Ttft * 1000) : null,
+      p90Ms: p90Ttft != null ? Math.round(p90Ttft * 1000) : null,
       avgMs: avgTtft != null ? Math.round(avgTtft * 1000) : null,
       samples: sorted.length,
       streamAvgMs: avgStream != null ? Math.round(avgStream * 1000) : null,
       totalStreamSec: Number(totalStreamSec.toFixed(1)),
       totalLatencyAvgMs: avgTotalLat != null ? Math.round(avgTotalLat * 1000) : null,
-      tpsLast: acc.lastTps,
-      tpsAvg: avgTps != null ? Number(avgTps.toFixed(1)) : null,
-      tpsPeak: peakTps != null ? Number(peakTps.toFixed(1)) : null,
+      tpsLast: tpsSummary.tpsLast,
+      tpsLastEstimated: tpsSummary.tpsLastEstimated,
+      tpsP50: tpsSummary.tpsP50,
+      tpsAvg: tpsSummary.tpsAvg,
+      tpsStreamAvg: tpsSummary.tpsStreamAvg,
+      tpsE2e: tpsSummary.tpsE2e,
+      tpsPeak: tpsSummary.tpsPeak,
+      tpsEstimated: tpsSummary.tpsEstimated,
+      tpsSamples: tpsSummary.tpsSamples,
+      tpsBufferedCount: tpsSummary.tpsBufferedCount,
+      tpsOutlierCount: tpsSummary.tpsOutlierCount,
     },
     activity: {
       userTurns: acc.userTurns,
@@ -2113,7 +2434,10 @@ function finalizeStatsView(acc, context, contextBreakdown) {
       runningSteps: acc.runningSteps,
       retries: acc.retries,
       durationSec,
-      thinkingRatio: acc.output > 0 ? Number(((acc.thinking / acc.output) * 100).toFixed(1)) : 0,
+      thinkingRatio: (() => {
+        const denom = Math.max(acc.output, acc.responseOutput + acc.thinking);
+        return denom > 0 ? Math.min(100, Number(((acc.thinking / denom) * 100).toFixed(1))) : 0;
+      })(),
       avgTokensPerCall: acc.calls > 0 ? Math.round(totalTokens / acc.calls) : 0,
     },
     models,
@@ -2154,17 +2478,11 @@ function mergeAccumulators(analyses) {
     for (const v of a.ttfts) combined.ttfts.push(v);
     for (const v of a.streamSecs) combined.streamSecs.push(v);
     for (const v of a.totalLatSecs) combined.totalLatSecs.push(v);
-    for (const v of a.validStreamTpsList) combined.validStreamTpsList.push(v);
-    for (const v of a.steadyStreamTpsList) combined.steadyStreamTpsList.push(v);
-    combined.validStreamOutSum += a.validStreamOutSum;
-    combined.validStreamSecSum += a.validStreamSecSum;
-    combined.e2eOutSum += a.e2eOutSum;
-    combined.e2eElapsedSum += a.e2eElapsedSum;
+    for (const s of a.tpsSamples) combined.tpsSamples.push(s);
 
-    if (a.lastCallTs >= latestCallTs && (a.lastTtft != null || a.lastTps != null)) {
+    if (a.lastCallTs >= latestCallTs && a.lastTtft != null) {
       latestCallTs = a.lastCallTs;
-      if (a.lastTtft != null) combined.lastTtft = a.lastTtft;
-      if (a.lastTps != null) combined.lastTps = a.lastTps;
+      combined.lastTtft = a.lastTtft;
     }
 
     for (const [mName, rawMd] of Object.entries(a.modelDetailsRaw)) {
@@ -2180,8 +2498,6 @@ function mergeAccumulators(analyses) {
         dst.thinking += rawMd.thinking;
         dst.total += rawMd.total;
         dst.costUsd += rawMd.costUsd;
-        dst._streamOut += rawMd._streamOut;
-        dst._streamSec += rawMd._streamSec;
       }
     }
 
@@ -2246,6 +2562,7 @@ async function collectDescendantAnalyses(rootId, rootRaw, summaries, modelMap) {
   enqueueChildren(rootId, rootRaw?.trajectory, 0);
 
   const descendants = [];
+  const failedSubagentIds = [];
   const BATCH_SIZE = 10;
 
   while (queue.length > 0) {
@@ -2291,12 +2608,20 @@ async function collectDescendantAnalyses(rootId, rootRaw, summaries, modelMap) {
 
     if (toFetch.length > 0) {
       const fetched = await Promise.all(
-        toFetch.map((cid) => callRpc('GetCascadeTrajectory', { cascade_id: cid }).catch(() => null))
+        toFetch.map((cid) =>
+          callRpc('GetCascadeTrajectory', { cascade_id: cid }).catch((err) => {
+            console.warn(`[sidecar] Failed loading subagent trajectory ${cid.slice(0, 8)}:`, err.message);
+            return { _fetchError: err.message };
+          })
+        )
       );
       for (let i = 0; i < toFetch.length; i++) {
         const cid = toFetch[i];
         const raw = fetched[i];
-        if (!raw?.trajectory) continue;
+        if (!raw?.trajectory) {
+          failedSubagentIds.push(cid);
+          continue;
+        }
 
         const sInfo = summaries[cid];
         const fallbackRef = metaMap.get(cid);
@@ -2332,18 +2657,16 @@ async function collectDescendantAnalyses(rootId, rootRaw, summaries, modelMap) {
     }
   }
 
-  return descendants;
+  return { descendants, failedSubagentIds };
 }
 
 function buildAgentSummaryEntry(analysis, meta, isMain) {
   const a = analysis.acc;
   const totalTokens = a.input + a.cache + a.output;
+  const cacheRate = calcCacheRate(a.input, a.cache);
   const modelEntries = Object.entries(a.modelDetailsRaw).sort((x, y) => y[1].total - x[1].total);
   const topModel = modelEntries[0]?.[0] || meta.modelHint || '--';
-  const avgTps =
-    a.validStreamSecSum > 0 && a.validStreamOutSum > 0
-      ? Number((a.validStreamOutSum / a.validStreamSecSum).toFixed(1))
-      : null;
+  const tpsSummary = summarizeTpsSamples(a.tpsSamples);
   const durationSec =
     a.minStepMs != null && a.maxStepMs != null && a.maxStepMs >= a.minStepMs
       ? Math.round((a.maxStepMs - a.minStepMs) / 1000)
@@ -2366,16 +2689,25 @@ function buildAgentSummaryEntry(analysis, meta, isMain) {
     stepsCount: a.stepsCount,
     toolCallsCount: a.toolCalls,
     costUsd: Number(a.costUsd.toFixed(4)),
+    cacheRate,
     tokens: {
       input: a.input,
       cache: a.cache,
+      cacheRate,
       output: a.output,
       responseOutput: a.responseOutput,
       thinking: a.thinking,
       total: totalTokens,
     },
     context: analysis.context,
-    tpsAvg: avgTps,
+    tpsAvg: tpsSummary.tpsAvg,
+    tpsStreamAvg: tpsSummary.tpsStreamAvg,
+    tpsE2e: tpsSummary.tpsE2e,
+    tpsP50: tpsSummary.tpsP50,
+    tpsPeak: tpsSummary.tpsPeak,
+    tpsEstimated: tpsSummary.tpsEstimated,
+    tpsSamples: tpsSummary.tpsSamples,
+    tpsBufferedCount: tpsSummary.tpsBufferedCount,
     durationSec,
     createdAt: meta.createdAt || null,
     lastModifiedAt: meta.lastModifiedAt || null,
@@ -2390,9 +2722,14 @@ const handleConversation = async (data) => {
   const requestedScope = String(data?.scope || 'all').trim() || 'all';
 
   try {
+    const warnings = [];
     const [raw, allTraj, modelMap] = await Promise.all([
       callRpc('GetCascadeTrajectory', { cascade_id: conversationId }),
-      callRpc('GetAllCascadeTrajectories', {}).catch(() => ({})),
+      callRpc('GetAllCascadeTrajectories', {}).catch((err) => {
+        console.warn('[sidecar] GetAllCascadeTrajectories degraded:', err.message);
+        warnings.push(`会话树元信息获取降级: ${err.message}`);
+        return {};
+      }),
       getModelLabelMap(),
     ]);
 
@@ -2430,7 +2767,15 @@ const handleConversation = async (data) => {
       };
     }
 
-    const descendants = await collectDescendantAnalyses(conversationId, raw, summaries, modelMap);
+    const { descendants, failedSubagentIds } = await collectDescendantAnalyses(
+      conversationId,
+      raw,
+      summaries,
+      modelMap
+    );
+    if (failedSubagentIds.length > 0) {
+      warnings.push(`${failedSubagentIds.length} 个子代理轨迹读取失败，汇总数据可能不完整`);
+    }
     const hasSubagents = descendants.length > 0;
 
     const mainEntry = buildAgentSummaryEntry(mainAnalysis, mainMeta, true);
@@ -2450,6 +2795,9 @@ const handleConversation = async (data) => {
       },
       { input: 0, cache: 0, output: 0, responseOutput: 0, thinking: 0, total: 0 }
     );
+    const subCacheRate = calcCacheRate(subTokens.input, subTokens.cache);
+    subTokens.cacheRate = subCacheRate;
+    const subTpsSummary = summarizeTpsSamples(descendants.flatMap((d) => d.acc.tpsSamples || []));
     const subCostUsd = Number(subEntries.reduce((acc, s) => acc + s.costUsd, 0).toFixed(4));
     const subCalls = subEntries.reduce((acc, s) => acc + s.callsCount, 0);
     const subSteps = subEntries.reduce((acc, s) => acc + s.stepsCount, 0);
@@ -2504,6 +2852,10 @@ const handleConversation = async (data) => {
         stepsCount: mainEntry.stepsCount,
         toolCallsCount: mainEntry.toolCallsCount,
         costUsd: mainEntry.costUsd,
+        cacheRate: mainEntry.cacheRate,
+        tpsAvg: mainEntry.tpsAvg,
+        tpsE2e: mainEntry.tpsE2e,
+        tpsEstimated: mainEntry.tpsEstimated,
         tokens: mainEntry.tokens,
       },
       subagentSummary: {
@@ -2513,9 +2865,16 @@ const handleConversation = async (data) => {
         stepsCount: subSteps,
         toolCallsCount: subTools,
         costUsd: subCostUsd,
+        cacheRate: subCacheRate,
+        tpsAvg: subTpsSummary.tpsAvg,
+        tpsE2e: subTpsSummary.tpsE2e,
+        tpsEstimated: subTpsSummary.tpsEstimated,
         tokens: subTokens,
       },
       agents: hasSubagents ? [mainEntry, ...subEntries] : [],
+      failedSubagentCount: failedSubagentIds.length,
+      failedSubagentIds,
+      warnings,
       ...viewPayload,
     };
   } catch (err) {
@@ -2536,6 +2895,8 @@ async function buildGlobalStatsResponse() {
   ];
 
   const modelMap = await getModelLabelMap();
+  let lastReadError = null;
+  let lastReadErrorPath = null;
 
   for (const p of statsCandidates) {
     if (!existsSync(p)) continue;
@@ -2614,8 +2975,17 @@ async function buildGlobalStatsResponse() {
         generatedAt: stats.generated_at,
       };
     } catch (err) {
-      console.error('Error reading stats.json:', err.message);
+      lastReadError = err.message;
+      lastReadErrorPath = p;
+      console.error(`[sidecar] Error reading ${p}:`, err.message);
     }
+  }
+
+  if (lastReadError) {
+    return {
+      success: false,
+      error: `读取或解析全局统计文件失败 (${lastReadErrorPath}): ${lastReadError}`,
+    };
   }
 
   return {
@@ -2742,7 +3112,9 @@ function loadAuditCursor(db) {
       const parsed = JSON.parse(row.value);
       if (parsed && typeof parsed === 'object') return parsed;
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[sidecar] Failed parsing persisted audit cursor, resetting:', err.message);
+  }
   return {
     path: '',
     headSig: '',
@@ -2824,12 +3196,6 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
       return { exists: true, path: logPath, sizeBytes: fileSize, inserted: 0, rotated, cursor };
     }
 
-    const chunk = readFileSliceUtf8(logPath, prevOffset, bytesToRead);
-    const combined = (cursor.partialLine || '') + chunk;
-    const endsWithNewline = combined.endsWith('\n') || combined.endsWith('\r');
-    const lines = combined.split(/\r?\n/);
-    const nextPartial = endsWithNewline ? '' : lines.pop() || '';
-
     const refYear = new Date(st.mtimeMs || nowMs).getFullYear();
     const pendingRuns = cursor.pendingRuns || {};
     const eventsToInsert = [];
@@ -2875,8 +3241,8 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
     // 匹配 glog 行头: I1129 10:27:20.057369    6392 runner.go:961] <msg>
     const glogLineRe = /[IWEF](\d{4}\s+\d{2}:\d{2}:\d{2}\.\d+)\s+(\d+)\s+([^\s\]]+)\]\s+(.*)$/;
 
-    for (const line of lines) {
-      if (!line) continue;
+    const processLogLine = (line) => {
+      if (!line) return;
       // 快速路径过滤：仅解析与审计/启动元信息相关的行
       if (
         !line.includes('Monitor') &&
@@ -2885,11 +3251,11 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
         !line.includes('Language server version:') &&
         !line.includes('Starting language server process')
       ) {
-        continue;
+        return;
       }
 
       const lm = line.match(glogLineRe);
-      if (!lm) continue;
+      if (!lm) return;
       const tsRaw = lm[1];
       const gid = lm[2];
       const srcFile = lm[3];
@@ -2899,7 +3265,7 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
       // 捕获可能出现在日志后段的元信息
       if (!cursor.lsVersion && msg.startsWith('Language server version:')) {
         cursor.lsVersion = msg.replace('Language server version:', '').trim();
-        continue;
+        return;
       }
 
       // 1. Stage 1 本地规则检查完成 (agy_tool_safety)
@@ -2928,7 +3294,7 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
             confidence: 0,
           });
         }
-        continue;
+        return;
       }
 
       // 2. LLM Monitor 生命周期 (同一 goroutine ID 内完整关联)
@@ -2953,7 +3319,7 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
           severity: 0,
           confidence: 0,
         };
-        continue;
+        return;
       }
 
       if ((m = msg.match(/^LLM Monitor ([^:]+): Trajectory formatted, length:\s*(\d+)/))) {
@@ -2976,7 +3342,7 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
           };
         }
         pendingRuns[gid].inputChars = Number(m[2]) || 0;
-        continue;
+        return;
       }
 
       if ((m = msg.match(/^LLM Monitor ([^:]+): Calling LLM \(model:\s*([^)]+)\)/))) {
@@ -2999,14 +3365,14 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
           };
         }
         pendingRuns[gid].model = m[2].trim();
-        continue;
+        return;
       }
 
       if ((m = msg.match(/^LLM Monitor ([^:]+): LLM response received, length:\s*(\d+)/))) {
         if (pendingRuns[gid]) {
           pendingRuns[gid].outputChars = Number(m[2]) || 0;
         }
-        continue;
+        return;
       }
 
       if (
@@ -3022,7 +3388,7 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
             confidence: Number(m[4]) || 0,
           });
         }
-        continue;
+        return;
       }
 
       // LLM Monitor 调用失败 / 429 限流 / 取消
@@ -3036,7 +3402,7 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
         if (pendingRuns[gid]) {
           finalizeRun(gid, tsMs, { status, reason: code });
         }
-        continue;
+        return;
       }
 
       // 兜底：若 llm_monitor.go 在同一 goroutine 上报出 429 / RESOURCE_EXHAUSTED / error
@@ -3047,6 +3413,42 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
           finalizeRun(gid, tsMs, { status: 'failed', reason: msg.slice(0, 200) });
         }
       }
+    };
+
+    // 按固定 256KB 块读取并严格按 '\n' 字节边界切分，避免大文件峰值内存和 UTF-8 多字节截断
+    const READ_CHUNK_BYTES = 256 * 1024;
+    const chunkBuf = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+    let readPos = prevOffset;
+    let carryPrefix = cursor.partialLine || '';
+    const fd = openSync(logPath, 'r');
+    try {
+      while (readPos < fileSize) {
+        const toRead = Math.min(READ_CHUNK_BYTES, fileSize - readPos);
+        const bytesRead = readSync(fd, chunkBuf, 0, toRead, readPos);
+        if (bytesRead <= 0) break;
+
+        const slice = chunkBuf.subarray(0, bytesRead);
+        const lastNl = slice.lastIndexOf(0x0a);
+
+        if (lastNl >= 0) {
+          const text = carryPrefix + slice.subarray(0, lastNl + 1).toString('utf8');
+          carryPrefix = '';
+          const lines = text.split(/\r?\n/);
+          for (const line of lines) {
+            processLogLine(line);
+          }
+          readPos += lastNl + 1;
+        } else if (readPos + bytesRead < fileSize) {
+          // 超过 256KB 仍无换行符的超长单行：推进并丢弃该超长行避免死循环
+          carryPrefix = '';
+          readPos += bytesRead;
+        } else {
+          // 文件末尾未写完的半行：保留在文件中不推进偏移，等待下次完整写入
+          break;
+        }
+      }
+    } finally {
+      closeSync(fd);
     }
 
     // 清理超时未收尾的陈旧挂起评估（按首次观测到的墙钟时间判断，避免历史回溯误判超时）
@@ -3056,8 +3458,8 @@ function syncAuditLogIncremental({ forceRescan = false } = {}) {
       }
     }
 
-    cursor.offset = fileSize;
-    cursor.partialLine = nextPartial;
+    cursor.offset = readPos;
+    cursor.partialLine = '';
     cursor.pendingRuns = pendingRuns;
     cursor.lastScanAt = nowMs;
 
@@ -3284,8 +3686,10 @@ function buildAuditStatsPayload({ range = '48h', forceRescan = false } = {}) {
     success: true,
     range: safeRange,
     syncedInserted: syncRes.inserted || 0,
+    syncError: syncRes.error || null,
     logStatus: {
       exists: Boolean(syncRes.exists ?? existsSync(getLanguageServerLogPath())),
+      syncError: syncRes.error || null,
       path: getLanguageServerLogPath(),
       sizeBytes: syncRes.sizeBytes ?? null,
       lsPid: cursor.lsPid || null,
@@ -3374,9 +3778,13 @@ function startBackgroundAuditLogWatcher() {
         }, 2000);
         auditWatchDebounce.unref?.();
       });
-      auditLogWatcher.on('error', () => {});
+      auditLogWatcher.on('error', (err) => {
+        console.warn('[sidecar] Audit log watcher error:', err.message);
+      });
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[sidecar] Failed starting audit log watcher:', err.message);
+  }
 }
 
 // 启动每 15 分钟自动配额采样后台任务

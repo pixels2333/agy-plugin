@@ -42,7 +42,7 @@ Call the tools exposed by the `omp-vibe` MCP server (either directly as `mcp_omp
 
 | Tool | Arguments | Behavior |
 | :--- | :--- | :--- |
-| **`vibe_spawn`** | `{ cli: "fast" \| "good", prompt: string, name?: string }` | Spawns a persistent background coding worker (`fast` -> `gemini-3.8-flash-medium`, `good` -> `gemini-4-argon-medium`) with full write & terminal tools. Returns immediately with the session ID (`name`). |
+| **`vibe_spawn`** | `{ cli: "fast" \| "good", prompt: string, name?: string }` | Spawns a persistent background coding worker (model configurable via `OMP_VIBE_FAST_MODEL` / `OMP_VIBE_GOOD_MODEL`, default `gemini-4-argon-medium`) with full write & terminal tools. Returns immediately with the session ID (`name`). |
 | **`vibe_send`** | `{ session: string, message: string }` | Sends a follow-up instruction, correction, or review request to an existing worker session (`session`). Retains full conversation history; if running, queues for the next automatic turn; if idle, starts a new turn immediately. |
 | **`vibe_wait`** | `{ sessions?: string[], timeout?: number }` | Blocks until at least **ONE** watched worker finishes its current turn (or `timeout` seconds elapse, default `30`), returning `<vibe-turn>` with its tool-call activity trace, response, and the live TV Wall. |
 | **`vibe_kill`** | `{ session: string }` | Terminates a worker session, aborts any running turn, and removes it from the active wall while keeping its transcript readable. |

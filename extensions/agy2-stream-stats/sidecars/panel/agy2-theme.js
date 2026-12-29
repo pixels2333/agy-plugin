@@ -26,6 +26,7 @@
   const promotedProps = new Set();
   let lastThemeIsDark = null;
   let lastThemeSignature = '';
+  let explicitThemeLock = false;
   let applyingCount = 0;
 
   function parseSimpleRgb(str) {
@@ -71,7 +72,9 @@
       const resolved = getComputedStyle(probe).color;
       probe.remove();
       if (resolved) return resolved;
-    } catch {}
+    } catch (err) {
+      console.warn('[agy2-theme] resolveCssColor failed:', err);
+    }
     return fallback || trimmed;
   }
 
@@ -107,7 +110,8 @@
     }
     try {
       return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    } catch {
+    } catch (err) {
+      console.warn('[agy2-theme] matchMedia failed:', err);
       return true;
     }
   }
@@ -122,12 +126,18 @@
       link.href = GOOGLE_FONTS_HREF;
       link.onerror = () => link.remove();
       head.appendChild(link);
-    } catch {}
+    } catch (err) {
+      console.warn('[agy2-theme] injectHostFonts failed:', err);
+    }
   }
 
   function notifyListeners(meta) {
     for (const cb of listeners) {
-      try { cb(meta); } catch {}
+      try {
+        cb(meta);
+      } catch (err) {
+        console.warn('[agy2-theme] Theme listener callback failed:', err);
+      }
     }
   }
 
@@ -217,8 +227,13 @@
   try {
     const params = new URLSearchParams(window.location.search);
     const qt = params.get('theme');
-    if (qt === 'light') initDark = false;
-    else if (qt === 'dark') initDark = true;
+    if (qt === 'light') {
+      initDark = false;
+      explicitThemeLock = true;
+    } else if (qt === 'dark') {
+      initDark = true;
+      explicitThemeLock = true;
+    }
     const initVars = {};
     if (params.get('bg')) initVars['--background'] = params.get('bg');
     if (params.get('primary')) initVars['--primary'] = params.get('primary');
@@ -228,17 +243,21 @@
       null,
       null,
     );
-  } catch {
+  } catch (err) {
+    console.warn('[agy2-theme] URL theme param parse failed:', err);
     applyTheme(initDark, null, null, null);
   }
   injectHostFonts();
 
   window.addEventListener('message', (event) => {
     const data = event && event.data;
-    if (!data || data.type !== 'theme-change') return;
-    const payload = data.payload || {};
-    const vars = payload.cssVariables || null;
+    if (!data || typeof data !== 'object' || data.type !== 'theme-change') return;
+    const payload = data.payload && typeof data.payload === 'object' ? data.payload : {};
+    const vars = payload.cssVariables && typeof payload.cssVariables === 'object' ? payload.cssVariables : null;
     const isDark = inferIsDark(payload.themeType, vars);
+    if (payload.themeType || payload.theme) {
+      explicitThemeLock = true;
+    }
     queueMicrotask(() => applyTheme(isDark, vars, payload.theme || null, payload.themeType || null));
   });
 
@@ -252,7 +271,16 @@
         styleSyncQueued = false;
         if (applyingCount > 0) return;
         const root = document.documentElement;
-        const nextDark = inferIsDark(null, null);
+        const inlineBg =
+          root.style.getPropertyValue('--background').trim() ||
+          root.style.getPropertyValue('--vscode-editor-background').trim();
+        // Only re-infer dark/light mode when a real background color was written on :root;
+        // otherwise preserve the active explicit mode so unrelated style mutations cannot flip themes.
+        const nextDark = inlineBg
+          ? inferIsDark(null, null)
+          : lastThemeIsDark != null
+            ? lastThemeIsDark
+            : inferIsDark(null, null);
         const sig = `${nextDark ? 'dark' : 'light'}|${root.style.getPropertyValue('--background')}|${root.style.getPropertyValue('--primary')}|${root.style.getPropertyValue('--card')}`;
         if (sig !== lastThemeSignature) {
           applyTheme(nextDark, null, root.dataset.agyThemeLabel || null, null);
@@ -265,7 +293,7 @@
   if (window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     mq.addEventListener?.('change', () => {
-      if (!document.documentElement.dataset.agyThemeLabel && !hostWrittenProps.size) {
+      if (!explicitThemeLock && !document.documentElement.dataset.agyThemeLabel && !hostWrittenProps.size) {
         applyTheme(inferIsDark(undefined, null), null, null, null);
       }
     });

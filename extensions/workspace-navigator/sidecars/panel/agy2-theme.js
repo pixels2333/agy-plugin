@@ -71,7 +71,9 @@
       const resolved = getComputedStyle(probe).color;
       probe.remove();
       if (resolved) return resolved;
-    } catch {}
+    } catch (err) {
+      console.warn('[agy2-theme] Failed resolving CSS color:', err);
+    }
     return fallback || trimmed;
   }
 
@@ -106,8 +108,9 @@
       if (lum !== null) return lum < 0.34;
     }
     try {
-      return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    } catch {
+      return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (err) {
+      console.warn('[agy2-theme] matchMedia check failed:', err);
       return true;
     }
   }
@@ -122,12 +125,18 @@
       link.href = GOOGLE_FONTS_HREF;
       link.onerror = () => link.remove();
       head.appendChild(link);
-    } catch {}
+    } catch (err) {
+      console.warn('[agy2-theme] Failed injecting host fonts:', err);
+    }
   }
 
   function notifyListeners(meta) {
     for (const cb of listeners) {
-      try { cb(meta); } catch {}
+      try {
+        cb(meta);
+      } catch (err) {
+        console.warn('[agy2-theme] Theme listener error:', err);
+      }
     }
   }
 
@@ -214,11 +223,17 @@
   }
 
   let initDark = inferIsDark(undefined, null);
+  let explicitQueryTheme = false;
   try {
     const params = new URLSearchParams(window.location.search);
     const qt = params.get('theme');
-    if (qt === 'light') initDark = false;
-    else if (qt === 'dark') initDark = true;
+    if (qt === 'light') {
+      initDark = false;
+      explicitQueryTheme = true;
+    } else if (qt === 'dark') {
+      initDark = true;
+      explicitQueryTheme = true;
+    }
     const initVars = {};
     if (params.get('bg')) initVars['--background'] = params.get('bg');
     if (params.get('primary')) initVars['--primary'] = params.get('primary');
@@ -228,7 +243,8 @@
       null,
       null,
     );
-  } catch {
+  } catch (err) {
+    console.warn('[agy2-theme] URL theme parameter parsing failed:', err);
     applyTheme(initDark, null, null, null);
   }
   injectHostFonts();
@@ -242,7 +258,7 @@
     queueMicrotask(() => applyTheme(isDark, vars, payload.theme || null, payload.themeType || null));
   });
 
-  // React cleanly if preload.js or host mutates :root inline styles directly
+  // React cleanly if preload.js or host mutates :root inline CSS variables directly
   let styleSyncQueued = false;
   if (typeof MutationObserver !== 'undefined') {
     const obs = new MutationObserver(() => {
@@ -252,7 +268,11 @@
         styleSyncQueued = false;
         if (applyingCount > 0) return;
         const root = document.documentElement;
-        const nextDark = inferIsDark(null, null);
+        const inlineBg =
+          root.style.getPropertyValue('--background').trim() ||
+          root.style.getPropertyValue('--vscode-editor-background').trim();
+        if (!inlineBg && explicitQueryTheme) return;
+        const nextDark = inlineBg ? inferIsDark(null, null) : Boolean(lastThemeIsDark);
         const sig = `${nextDark ? 'dark' : 'light'}|${root.style.getPropertyValue('--background')}|${root.style.getPropertyValue('--primary')}|${root.style.getPropertyValue('--card')}`;
         if (sig !== lastThemeSignature) {
           applyTheme(nextDark, null, root.dataset.agyThemeLabel || null, null);

@@ -4,9 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Antigravity 用量与指标监控</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.ico">
   <link rel="stylesheet" href="/agy2/compiled_tailwind.css">
   <link rel="stylesheet" href="/agy2/ui.css">
-  <link rel="stylesheet" href="/styles.css?v=15">
+  <link rel="stylesheet" href="/styles.css?v=20">
   <script src="/preload.js"></script>
   <script src="/agy2/theme.js"></script>
 </head>
@@ -15,36 +16,32 @@
     <!-- 顶部栏 -->
     <header class="top-bar">
       <div class="brand-row">
-        <div class="brand-title">
-          <span class="brand-icon-box">
-            <svg class="brand-icon" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
-              <path d="M100-140v-60H860v60H100Zm40-115.38V-500H240v244.61H140Zm193.08,0V-700h100v444.61h-100Zm193.46,0V-580h100v324.61h-100Zm193.46,0V-820H820v564.61H720Z"/>
-            </svg>
+        <div class="brand-left">
+          <div class="brand-title">
+            <span class="brand-icon-box">
+              <svg class="brand-icon" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true">
+                <path d="M100-140v-60H860v60H100Zm40-115.38V-500H240v244.61H140Zm193.08,0V-700h100v444.61h-100Zm193.46,0V-580h100v324.61h-100Zm193.46,0V-820H820v564.61H720Z"/>
+              </svg>
+            </span>
+            <span class="brand-text">Stream Stats</span>
+          </div>
+
+          <span class="tier-pill loading" id="conn-badge" title="正在检测 Language Server 连接状态">
+            <span class="status-dot"></span>
+            <span id="conn-text">连接中</span>
           </span>
-          <span class="brand-text">Stream Stats</span>
         </div>
-
-        <div class="conv-switcher">
-          <select id="conv-select" class="conv-select" title="切换要查看的会话">
-            <option value="">跟随当前会话</option>
-          </select>
-          <button type="button" class="icon-btn mini-copy" id="conv-id-pill" title="复制当前会话 ID">
-            <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
-              <path d="M362.31-260Q332-260 311-281t-21-51.31V-787.69Q290-818 311-839t51.31-21H697.69Q728-860 749-839t21,51.31v455.38Q770-302 749-281t-51.31,21H362.31Zm0-60H697.69q4.62,0 8.46-3.85t3.85-8.46V-787.69q0-4.62-3.85-8.46T697.69-800H362.31q-4.62,0-8.46,3.85T350-787.69v455.38q0,4.62 3.85,8.46t8.46,3.85Zm-140,200Q192-120 171-141t-21-51.31V-677.69q0-12.77 8.62-21.38T180-707.69t21.38,8.62T210-677.69v485.38q0,4.62 3.85,8.46t8.46,3.85H587.69q12.77,0 21.38,8.62T617.69-150t-8.62,21.38T587.69-120H222.31ZM350-320q0,0 0-3.85t0-8.46V-787.69q0-4.62 0-8.46t0-3.85t0,3.85t0,8.46v455.38q0,4.62 0,8.46t0,3.85Z"/>
-            </svg>
-          </button>
-        </div>
-
-        <span class="tier-pill" id="conn-badge" title="Language Server 状态">
-          <span class="status-dot"></span>
-          <span id="conn-text">在线</span>
-        </span>
 
         <div class="header-actions">
-          <button class="mini-btn active" id="btn-auto-refresh" title="每 5 秒自动同步">
-            <span class="auto-dot"></span>自动
+          <button type="button" class="mini-btn active" id="btn-auto-refresh" aria-pressed="true" title="每 5 秒自动同步（隐藏标签页时自动暂停）">
+            <span class="auto-dot"></span><span class="auto-lbl">自动</span>
           </button>
-          <button class="icon-btn" id="btn-refresh" title="立即刷新">
+          <button type="button" class="icon-btn" id="btn-fold-toggle" aria-label="一键收起或展开当前页次要卡片" aria-pressed="false" title="一键收起 / 展开当前页次要卡片">
+            <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+              <path d="M480-120L300-300l42-42l138,138l138-138l42,42L480-120ZM342-618l-42-42L480-840l180,180l-42,42L480-756L342-618Z"/>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-refresh" aria-label="立即刷新" title="立即刷新">
             <svg id="icon-refresh" viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
               <path d="M481.54-180q-125.62,0-212.81-87.17T181.54-479.94t87.19-212.83T481.54-780q70.15,0 132.77,31.19t104.15,88.04V-780h60v244.61H533.85v-60h158q-31.62-57.92-87.69-91.27T481.54-720q-100,0-170,70t-70,170t70,170t170,70q77,0 139-44t87-116h63.23Q743.54-302.08 663.5-241.04T481.54-180Z"/>
             </svg>
@@ -53,33 +50,55 @@
       </div>
 
       <!-- 分段导航 (Antigravity 2 toggle-group) -->
-      <nav class="nav-tabs" data-slot="toggle-group" role="tablist">
-        <button class="nav-tab active" data-tab="tab-conv" data-pressed="" role="tab" aria-selected="true">
+      <nav class="nav-tabs" data-slot="toggle-group" role="tablist" aria-label="监控视图切换">
+        <button type="button" class="nav-tab active" id="tab-btn-conv" data-tab="tab-conv" data-pressed="" role="tab" aria-selected="true" aria-controls="tab-conv">
           <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
             <path d="M100-118.46V-787.69Q100-818 121-839t51.31-21H787.69Q818-860 839-839t21,51.31v455.38Q860-302 839-281t-51.31,21H241.54L100-118.46ZM216-320H787.69q4.62,0 8.46-3.85t3.85-8.46V-787.69q0-4.62-3.85-8.46T787.69-800H172.31q-4.62,0-8.46,3.85T160-787.69v523.08L216-320Zm-56,0V-787.69q0-4.62 0-8.46t0-3.85t0,3.85t0,8.46v455.38q0,4.62 0,8.46t0,3.85Z"/>
           </svg>
           <span>当前会话</span>
         </button>
-        <button class="nav-tab" data-tab="tab-quota" role="tab" aria-selected="false">
+        <button type="button" class="nav-tab" id="tab-btn-quota" data-tab="tab-quota" role="tab" aria-selected="false" aria-controls="tab-quota" tabindex="-1">
           <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
             <path d="M480-100.77Q350.23-136.16 265.12-253.54T180-516V-746.15L480-858.46L780-746.15V-516q0,145.08-85.11,262.46T480-100.77ZM480-164q104-33 172-132t68-220V-705L480-794.62L240-705v189q0,121 68,220T480-164Zm0-315.62Z"/>
           </svg>
           <span>额度配额</span>
         </button>
-        <button class="nav-tab" data-tab="tab-global" role="tab" aria-selected="false">
+        <button type="button" class="nav-tab" id="tab-btn-global" data-tab="tab-global" role="tab" aria-selected="false" aria-controls="tab-global" tabindex="-1">
           <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
             <path d="M100-140v-60H860v60H100Zm40-115.38V-500H240v244.61H140Zm193.08,0V-700h100v444.61h-100Zm193.46,0V-580h100v324.61h-100Zm193.46,0V-820H820v564.61H720Z"/>
           </svg>
           <span>全局统计</span>
         </button>
       </nav>
+
+      <!-- 独立占满整行的会话切换栏（仅在「当前会话」页显示，不再被标题与按钮挤扁） -->
+      <div class="conv-switcher-bar" id="conv-switcher-bar">
+        <label class="conv-switcher-lbl" for="conv-select">会话</label>
+        <select id="conv-select" class="conv-select" title="切换要查看的会话">
+          <option value="">跟随当前会话</option>
+        </select>
+        <button type="button" class="icon-btn mini-copy" id="conv-id-pill" aria-label="复制当前会话 ID" title="复制当前会话 ID">
+          <svg viewBox="0 -960 960 960" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M362.31-260Q332-260 311-281t-21-51.31V-787.69Q290-818 311-839t51.31-21H697.69Q728-860 749-839t21,51.31v455.38Q770-302 749-281t-51.31,21H362.31Zm0-60H697.69q4.62,0 8.46-3.85t3.85-8.46V-787.69q0-4.62-3.85-8.46T697.69-800H362.31q-4.62,0-8.46,3.85T350-787.69v455.38q0,4.62 3.85,8.46t8.46,3.85Zm-140,200Q192-120 171-141t-21-51.31V-677.69q0-12.77 8.62-21.38T180-707.69t21.38,8.62T210-677.69v485.38q0,4.62 3.85,8.46t8.46,3.85H587.69q12.77,0 21.38,8.62T617.69-150t-8.62,21.38T587.69-120H222.31ZM350-320q0,0 0-3.85t0-8.46V-787.69q0-4.62 0-8.46t0-3.85t0,3.85t0,8.46v455.38q0,4.62 0,8.46t0,3.85Z"/>
+          </svg>
+        </button>
+      </div>
     </header>
 
     <!-- 主内容区 -->
     <main class="main-content">
       <!-- ==================== Tab 1: 当前会话 ==================== -->
-      <div id="tab-conv" class="view-panel active">
+      <div id="tab-conv" class="view-panel active" role="tabpanel" aria-labelledby="tab-btn-conv">
         <div class="scroll-body" data-native-scrollbar="true">
+
+          <!-- 会话加载错误 / 局部告警横幅 -->
+          <div id="conv-error-banner" class="state-banner error" role="alert" hidden>
+            <span id="conv-error-text" class="state-banner-text"></span>
+            <button type="button" class="mini-btn" id="btn-retry-conv">重试</button>
+          </div>
+          <div id="conv-warning-banner" class="state-banner warn" role="status" hidden>
+            <span id="conv-warning-text" class="state-banner-text"></span>
+          </div>
 
           <!-- 子代理跳转提示条（当直接查看子代理会话时显示） -->
           <div id="subagent-parent-banner" class="agent-parent-banner" hidden>
@@ -90,37 +109,38 @@
           <!-- 代理作用域切换条（当存在子代理时显示） -->
           <div id="agent-scope-bar" class="agent-scope-bar" hidden>
             <div class="agent-scope-pills" role="group" aria-label="统计范围">
-              <button type="button" class="mini-btn active" id="btn-scope-all" data-scope="all">全部 (主+子)</button>
-              <button type="button" class="mini-btn" id="btn-scope-main" data-scope="main">仅主代理</button>
+              <button type="button" class="mini-btn active" id="btn-scope-all" data-scope="all" aria-pressed="true">全部 (主+子)</button>
+              <button type="button" class="mini-btn" id="btn-scope-main" data-scope="main" aria-pressed="false">仅主代理</button>
               <button type="button" class="mini-btn active" id="btn-scope-sub" hidden>子代理</button>
             </div>
             <span class="sub-meta-tag" id="agent-scope-summary"></span>
           </div>
 
-          <!-- Card 1: 上下文窗口刻度仪表卡 + 上下文构成拆解 -->
-          <section class="flat-card agy-card">
+          <!-- Card 1: 上下文窗口刻度仪表卡 + 上下文构成拆解（核心置顶，默认展开） -->
+          <section class="flat-card agy-card" data-card-id="conv-context">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-conv-context">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M530-600V-820H820v220H530ZM140-460V-820H430v360H140ZM530-140V-500H820v360H530Zm-390,0V-360H430v220H140Zm60-380H370V-760H200v240ZM590-200H760V-440H590v240Zm0-460H760V-760H590v100ZM200-200H370V-300H200v100ZM370-520ZM590-660Zm0,220ZM370-300Z"/>
                 </svg>
                 <span>上下文窗口水位</span>
-              </div>
+              </button>
               <div class="head-right-group">
                 <span class="sub-meta-tag" id="ctx-scope-tag" hidden>主代理</span>
-                <span class="tag-badge" id="ctx-pct-badge">0.0%</span>
+                <span class="tag-badge" id="ctx-pct-badge">--</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
 
-            <div class="card-body">
+            <div class="card-body" id="body-conv-context">
               <div class="hero-metric-row">
                 <div class="hero-num-group">
-                  <span id="ctx-used-big" class="hero-num">0</span>
+                  <span id="ctx-used-big" class="hero-num">--</span>
                   <span class="hero-sep">/</span>
-                  <span id="ctx-max" class="hero-max">0</span>
+                  <span id="ctx-max" class="hero-max">--</span>
                   <span class="hero-unit">tokens</span>
                 </div>
-                <span id="ctx-summary" class="status-tag">等待进入对话</span>
+                <span id="ctx-summary" class="status-tag">加载中...</span>
               </div>
 
               <!-- 带 25%/50%/75% 刻度与峰值游标的进度槽 -->
@@ -141,7 +161,7 @@
                 </div>
               </div>
 
-              <!-- 上下文构成拆解 -->
+              <!-- 上下文构成拆解（带折叠子区块） -->
               <div id="ctx-breakdown-box" class="ctx-breakdown" hidden>
                 <div class="seg-bar" id="ctx-breakdown-bar"></div>
                 <div class="ctx-bd-groups" id="ctx-bd-groups"></div>
@@ -151,7 +171,7 @@
 
             <div class="card-foot">
               <span class="foot-item">
-                <span class="pin-legend"></span>峰值水位: <strong id="ctx-peak">0</strong>
+                <span class="pin-legend" aria-hidden="true"></span>峰值水位: <strong id="ctx-peak">--</strong>
               </span>
               <span class="foot-item">
                 单次均耗: <strong id="ctx-avg-call">--</strong>
@@ -159,72 +179,75 @@
             </div>
           </section>
 
-          <!-- Card 2: Token 吞吐构成与缓存效率 -->
-          <section class="flat-card agy-card">
+          <!-- Card 2: Token 吞吐构成与缓存效率（核心第2，默认展开） -->
+          <section class="flat-card agy-card" data-card-id="conv-tokens">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-conv-tokens">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M450-177.23V-462.77L200-607.54v278.62q0,3.08 1.54,5.77t4.62,4.62L450-177.23Zm60,0L753.85-318.54q3.08-1.92 4.62-4.62t1.54-5.77V-607.54L510-462.77v285.54ZM480-514.46L727-657.23L486.15-796.54q-3.08-1.92-6.15-1.92t-6.15,1.92L233-657.23L480-514.46ZM176.16-265.85q-17.08-9.85-26.62-26.31T140-328.31V-631.69q0-19.69 9.54-36.15t26.62-26.31L443.85-848.23q17.08-9.85 36.15-9.85t36.15,9.85L783.84-694.15q17.08,9.85 26.62,26.31T820-631.69v303.38q0,19.69-9.54,36.15t-26.62,26.31L516.15-111.77q-17.08,9.85-36.15,9.85t-36.15-9.85L176.16-265.85ZM480-480Z"/>
                 </svg>
                 <span>Token 消耗构成</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="tok-total-pill">总计 --</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
-              <span class="tag-badge" id="tok-total-pill">总计 0</span>
             </div>
 
-            <div class="card-body">
+            <div class="card-body" id="body-conv-tokens">
               <div id="tok-agent-split" class="tok-agent-split" hidden>
                 <div class="tok-agent-split-head">
-                  <span id="tok-agent-main-lbl">主代理 0</span>
-                  <span id="tok-agent-sub-lbl">子代理 0</span>
+                  <span id="tok-agent-main-lbl">主代理 --</span>
+                  <span id="tok-agent-sub-lbl">子代理 --</span>
                 </div>
                 <div class="seg-bar tok-agent-split-bar">
-                  <div id="seg-agent-main" class="seg-item seg-1" style="width: 50%;"></div>
-                  <div id="seg-agent-sub" class="seg-item seg-4" style="width: 50%;"></div>
+                  <div id="seg-agent-main" class="seg-item seg-1" style="width: 0%;"></div>
+                  <div id="seg-agent-sub" class="seg-item seg-4" style="width: 0%;"></div>
                 </div>
               </div>
 
-              <div class="seg-bar">
-                <div id="seg-input" class="seg-item seg-1" style="width: 25%;" title="新输入 Prompt"></div>
-                <div id="seg-cache" class="seg-item seg-2" style="width: 25%;" title="缓存读取 Cache"></div>
-                <div id="seg-output" class="seg-item seg-3" style="width: 25%;" title="可见输出 Response"></div>
-                <div id="seg-thinking" class="seg-item seg-4" style="width: 25%;" title="思考推理 Thinking"></div>
+              <div class="seg-bar" id="tok-seg-bar">
+                <div id="seg-input" class="seg-item seg-1" style="width: 0%;" title="新输入 Prompt"></div>
+                <div id="seg-cache" class="seg-item seg-2" style="width: 0%;" title="缓存读取 Cache"></div>
+                <div id="seg-output" class="seg-item seg-3" style="width: 0%;" title="可见输出 Response"></div>
+                <div id="seg-thinking" class="seg-item seg-4" style="width: 0%;" title="思考推理 Thinking"></div>
               </div>
 
-              <div class="tile-grid-2">
+              <div class="tile-grid-2 tile-grid-4-wide">
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="swatch swatch-1"></span>
-                    <span class="tile-lbl">新输入 Prompt</span>
-                    <span id="tok-input-pct" class="tile-pct">0%</span>
+                    <span class="tile-lbl">新输入</span>
+                    <span id="tok-input-pct" class="tile-pct">--</span>
                   </div>
-                  <div id="tok-input" class="tile-val">0</div>
+                  <div id="tok-input" class="tile-val">--</div>
                 </div>
 
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="swatch swatch-2"></span>
-                    <span class="tile-lbl">缓存复用 Cache</span>
-                    <span id="tok-cache-pct" class="tile-pct">0%</span>
+                    <span class="tile-lbl">缓存复用</span>
+                    <span id="tok-cache-pct" class="tile-pct">--</span>
                   </div>
-                  <div id="tok-cache" class="tile-val">0</div>
+                  <div id="tok-cache" class="tile-val">--</div>
                 </div>
 
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="swatch swatch-3"></span>
-                    <span class="tile-lbl">可见输出 Response</span>
-                    <span id="tok-output-pct" class="tile-pct">0%</span>
+                    <span class="tile-lbl">可见输出</span>
+                    <span id="tok-output-pct" class="tile-pct">--</span>
                   </div>
-                  <div id="tok-output" class="tile-val">0</div>
+                  <div id="tok-output" class="tile-val">--</div>
                 </div>
 
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="swatch swatch-4"></span>
-                    <span class="tile-lbl">思考推理 Think</span>
-                    <span id="tok-thinking-pct" class="tile-pct">0%</span>
+                    <span class="tile-lbl">思考推理</span>
+                    <span id="tok-thinking-pct" class="tile-pct">--</span>
                   </div>
-                  <div id="tok-thinking" class="tile-val">0</div>
+                  <div id="tok-thinking" class="tile-val">--</div>
                 </div>
               </div>
 
@@ -233,83 +256,91 @@
 
             <div class="card-foot">
               <span class="foot-item">
-                思考占比: <strong id="tok-think-ratio">0%</strong>
+                思考占比: <strong id="tok-think-ratio">--</strong>
               </span>
               <div class="cache-hit-group">
                 <span>缓存命中</span>
                 <div class="mini-track">
                   <div id="cache-hit-bar" class="mini-fill" style="width: 0%;"></div>
                 </div>
-                <strong id="tok-cache-rate-pill">0.0%</strong>
+                <strong id="tok-cache-rate-pill">--</strong>
               </div>
             </div>
           </section>
 
-          <!-- Card 2.8: 主/子代理消耗明细（仅当存在子代理时显示） -->
-          <section class="flat-card agy-card" id="subagents-card" hidden>
+          <!-- Card 3: 响应时延 (TTFT)、生成速度 (TPS) 与执行量（核心第3，上提并改为宽敞3列+细分折叠） -->
+          <section class="flat-card agy-card" data-card-id="conv-latency">
             <div class="card-head">
-              <div class="card-head-title">
-                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <path d="M160-140q-25,0-42.5-17.5T100-200v-180q0-25 17.5-42.5T160-440h180q25,0 42.5,17.5T400-380v180q0,25-17.5,42.5T340-140H160Zm460,0q-25,0-42.5-17.5T560-200v-180q0-25 17.5-42.5T620-440h180q25,0 42.5,17.5T860-380v180q0,25-17.5,42.5T800-140H620ZM390-540q-25,0-42.5-17.5T330-600v-180q0-25 17.5-42.5T390-840h180q25,0 42.5,17.5T630-780v180q0,25-17.5,42.5T570-540H390Zm0-60h180v-180H390v180ZM160-200h180v-180H160v180Zm460,0h180v-180H620v180ZM250-440v-50q0-21 14.5-35.5T300-540h150v-60h60v60h150q21,0 35.5,14.5T710-490v50h-60v-50H310v50h-60Z"/>
-                </svg>
-                <span>主/子代理消耗明细</span>
-              </div>
-              <div class="head-right-group">
-                <span class="tag-badge" id="subagents-running-pill" hidden>0 运行中</span>
-                <span class="tag-badge" id="subagents-count-pill">0 子代理</span>
-              </div>
-            </div>
-            <div class="card-body">
-              <div id="conv-agents-list" class="compact-list"></div>
-              <button type="button" class="mini-btn agents-expand-btn" id="btn-toggle-agents" hidden>展开全部</button>
-            </div>
-          </section>
-
-          <!-- Card 3: 响应时延 (TTFT)、生成速度 (TPS) 与执行量 -->
-          <section class="flat-card agy-card">
-            <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-conv-latency">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M510-492.15V-650q0-12.75-8.63-21.37T479.99-680t-21.37,8.62T450-650v167.08q0,7.06 2.62,13.69T460.85-457l137,137q8.31,8.31 20.88,8.5T640-320t8.69-21.08T640-362.15l-130-130ZM480.07-100q-78.84,0-148.2-29.92T211.18-211.13T129.93-331.76T100-479.93t29.92-148.2t81.21-120.68t120.63-81.25T479.93-860t148.2,29.92t120.68,81.21t81.25,120.63T860-480.07t-29.92,148.2T748.87-211.18T628.24-129.93T480.07-100ZM480-480Zm0,320q133,0 226.5-93.5T800-480T706.5-706.5T480-800T253.5-706.5T160-480t93.5,226.5T480-160Z"/>
                 </svg>
-                <span>时延、生成速度与执行量</span>
+                <span>延迟、生成速度与执行量</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="calls-count-pill">-- 次调用</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
-              <span class="tag-badge" id="calls-count-pill">0 次调用</span>
             </div>
 
-            <div class="card-body">
+            <div class="card-body" id="body-conv-latency">
+              <!-- 核心常看 6 项（3列×2行，窄侧边栏不再挤成 4 小格，宽屏单行6列） -->
               <div class="ttft-grid">
                 <div class="ttft-cell">
-                  <span class="ttft-lbl">最近 TTFT</span>
+                  <span class="ttft-lbl">最近首字延迟</span>
                   <strong id="stat-ttft-last" class="ttft-val">--</strong>
                 </div>
                 <div class="ttft-cell">
-                  <span class="ttft-lbl">P50 TTFT</span>
-                  <strong id="stat-ttft-p50" class="ttft-val">--</strong>
-                </div>
-                <div class="ttft-cell">
-                  <span class="ttft-lbl">均值 TTFT</span>
+                  <span class="ttft-lbl">平均首字延迟</span>
                   <strong id="stat-ttft-avg" class="ttft-val">--</strong>
                 </div>
                 <div class="ttft-cell">
-                  <span class="ttft-lbl">P90 TTFT</span>
+                  <span class="ttft-lbl">P90 首字延迟</span>
                   <strong id="stat-ttft-p90" class="ttft-val">--</strong>
                 </div>
-                <div class="ttft-cell">
-                  <span class="ttft-lbl">均值 TPS</span>
+                <div class="ttft-cell" id="cell-tps-last" title="最近一笔有效调用的生成速度">
+                  <span class="ttft-lbl">最近生成速度</span>
+                  <strong id="stat-tps-last" class="ttft-val">--</strong>
+                </div>
+                <div class="ttft-cell" id="cell-tps-avg" title="按输出 Token 加权的流式平均生成速度">
+                  <span class="ttft-lbl">平均生成速度</span>
                   <strong id="stat-tps-avg" class="ttft-val">--</strong>
                 </div>
+                <div class="ttft-cell" id="cell-tps-e2e" title="包含首字等待 (TTFT) 在内的端到端有效输出速度">
+                  <span class="ttft-lbl">端到端速度</span>
+                  <strong id="stat-tps-e2e" class="ttft-val">--</strong>
+                </div>
+              </div>
+
+              <!-- 细分指标抽屉（P50 / 峰值 / 均耗时 / 重试，按需一键展开） -->
+              <button type="button" class="sub-drawer-toggle" id="btn-toggle-more-lat" aria-expanded="false" aria-controls="more-lat-grid">
+                <span id="more-lat-toggle-text">展开更多细分指标 (P50 / 峰值 / 耗时 / 重试)</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="ttft-grid sub-drawer-grid" id="more-lat-grid" hidden>
                 <div class="ttft-cell">
-                  <span class="ttft-lbl">峰值 TPS</span>
+                  <span class="ttft-lbl">P50 首字延迟</span>
+                  <strong id="stat-ttft-p50" class="ttft-val">--</strong>
+                </div>
+                <div class="ttft-cell" id="cell-tps-p50" title="有效流式调用生成速度的中位数 (P50)">
+                  <span class="ttft-lbl">P50 生成速度</span>
+                  <strong id="stat-tps-p50" class="ttft-val">--</strong>
+                </div>
+                <div class="ttft-cell" id="cell-tps-peak" title="过滤缓冲与异常尖峰后的稳态峰值速度">
+                  <span class="ttft-lbl">峰值生成速度</span>
                   <strong id="stat-tps-peak" class="ttft-val">--</strong>
                 </div>
                 <div class="ttft-cell">
-                  <span class="ttft-lbl">均总耗时</span>
+                  <span class="ttft-lbl">平均流式耗时</span>
+                  <strong id="stat-stream-lat" class="ttft-val">--</strong>
+                </div>
+                <div class="ttft-cell">
+                  <span class="ttft-lbl">平均单次总耗时</span>
                   <strong id="stat-total-lat" class="ttft-val">--</strong>
                 </div>
                 <div class="ttft-cell">
-                  <span class="ttft-lbl">重试次数</span>
-                  <strong id="stat-retries" class="ttft-val">0</strong>
+                  <span class="ttft-lbl">接口重试次数</span>
+                  <strong id="stat-retries" class="ttft-val">--</strong>
                 </div>
               </div>
 
@@ -318,14 +349,14 @@
                   <div class="counter-meta">
                     <span>轮 / 步</span>
                   </div>
-                  <strong id="stat-steps" class="counter-val">0</strong>
+                  <strong id="stat-steps" class="counter-val">--</strong>
                 </div>
                 <div class="counter-divider"></div>
                 <div class="counter-item">
                   <div class="counter-meta">
                     <span>工具调用</span>
                   </div>
-                  <strong id="stat-tools" class="counter-val">0</strong>
+                  <strong id="stat-tools" class="counter-val">--</strong>
                 </div>
                 <div class="counter-divider"></div>
                 <div class="counter-item">
@@ -336,53 +367,59 @@
                 </div>
               </div>
             </div>
-          </section>
 
-          <!-- Card 4: 当前会话工具分布与耗时 -->
-          <section class="flat-card agy-card">
-            <div class="card-head">
-              <div class="card-head-title">
-                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <path d="M699.08-135.85l-252-253.23q-21.15,9.15-43.01,14.12T357.69-370q-95.83,0-162.92-67.08T127.69-600q0-31 7.88-59.27T158-713.08L301.69-570.15L387.54-656L245.39-798.92q25.54-14.54 53.46-22.81T357.69-830q95.83,0 162.92,67.08T587.69-600q0,25.31-4.77,47.15t-14.31,42.23l253.23,252q10.46,10.6 10.46,25.61t-10.38,25.39L749.3-134.99q-10.38,10.38-25.07,9.99t-25.15-10.85Zm25.54-60l36.62-36.62L494.85-498.85q16.85-20.77 24.85-47.27t8-53.88q0-66.54-47.54-117.77T359.84-768l86.69,86.69q10.85,10.85 10.85,25.31t-10.85,25.31L327-511.15q-10.85,10.85-25.31,10.85t-25.31-10.85l-86.69-86.69q0.15,77 51.77,122.43T357.69-430q26.26,0 52.51-7.81t48.03-24.42L724.62-195.84ZM472-486.46Z"/>
-                </svg>
-                <span>会话工具调用与耗时</span>
-              </div>
-              <span class="tag-badge" id="conv-tools-count">0 种</span>
-            </div>
-            <div class="card-body compact-list" id="conv-tools-list">
-              <div class="empty-box">暂无工具调用数据</div>
+            <div class="card-foot" id="tps-quality-foot">
+              <span class="foot-item" id="tps-sample-meta">流式样本: --</span>
+              <span class="foot-item" id="tps-filter-meta">缓冲/异常过滤: --</span>
             </div>
           </section>
 
-          <!-- Card 5: 会话模型分布 -->
-          <section class="flat-card agy-card">
+          <!-- Card 4: 主/子代理消耗明细（仅当存在子代理时显示，支持折叠） -->
+          <section class="flat-card agy-card" id="subagents-card" data-card-id="conv-subagents" hidden>
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-conv-subagents">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <path d="M450-130V-350h60v80H830v60H510v80H450ZM130-210v-60H350v60H130ZM290-370v-80H130v-60H290v-80h60v220H290Zm160-80v-60H830v60H450ZM610-610V-830h60v80H830v60H670v80H610ZM130-690v-60H510v60H130Z"/>
+                  <path d="M160-140q-25,0-42.5-17.5T100-200v-180q0-25 17.5-42.5T160-440h180q25,0 42.5,17.5T400-380v180q0,25-17.5,42.5T340-140H160Zm460,0q-25,0-42.5-17.5T560-200v-180q0-25 17.5-42.5T620-440h180q25,0 42.5,17.5T860-380v180q0,25-17.5,42.5T800-140H620ZM390-540q-25,0-42.5-17.5T330-600v-180q0-25 17.5-42.5T390-840h180q25,0 42.5,17.5T630-780v180q0,25-17.5,42.5T570-540H390Zm0-60h180v-180H390v180ZM160-200h180v-180H160v180Zm460,0h180v-180H620v180ZM250-440v-50q0-21 14.5-35.5T300-540h150v-60h60v60h150q21,0 35.5,14.5T710-490v50h-60v-50H310v50h-60Z"/>
                 </svg>
-                <span>会话模型消耗分布</span>
+                <span>主/子代理消耗明细</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="subagents-running-pill" hidden>0 运行中</span>
+                <span class="tag-badge" id="subagents-count-pill">0 子代理</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
-            <div class="card-body compact-list" id="conv-models-list">
-              <div class="empty-box">暂无模型调用数据</div>
+            <div class="card-body" id="body-conv-subagents">
+              <div id="conv-agents-list" class="compact-list"></div>
+              <button type="button" class="mini-btn agents-expand-btn" id="btn-toggle-agents" hidden>展开全部</button>
+            </div>
+            <div class="card-foot" id="subagents-cache-foot">
+              <span class="foot-item">
+                主代理缓存率: <strong id="subagents-main-cache">--</strong>
+              </span>
+              <span class="foot-item">
+                子代理总缓存率: <strong id="subagents-sub-cache">--</strong>
+              </span>
             </div>
           </section>
 
-          <!-- Card 6: 最近请求流水表 -->
-          <section class="flat-card agy-card">
+          <!-- Card 5: 最近请求流水表（上提至统计列表前，方便实时核对每笔请求） -->
+          <section class="flat-card agy-card" data-card-id="conv-recent">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-conv-recent">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M479.23-140q-120.61,0-212.61-73.62T148.69-402q-3.23-11.92 3.88-21.92t20.27-11.62q12.15-1.62 21.88,4.85t13.58,19Q231.15-319 306.73-259.5T479.23-200q117,0 198.5-81.5T759.23-480t-81.5-198.5T479.23-760q-65.54,0-122.85,29.12t-98.69,80.11h74.62q12.77,0 21.38,8.62t8.62,21.38t-8.62,21.38t-21.38,8.62H195.39q-15.46,0-25.81-10.35t-10.35-25.81V-763.85q0-12.77 8.62-21.38t21.38-8.62t21.38,8.62t8.62,21.38v64.77q48.69-57.46 116.61-89.19T479.23-820q70.77,0 132.61,26.77t107.85,72.77t72.77,107.85T819.23-480T792.46-347.39T719.69-239.54T611.85-166.77T479.23-140Zm31.15-352.15l110,110q8.31,8.31 8.5,20.88T620.38-340t-21.08,8.69T578.23-340l-117-117q-5.62-5.62-8.23-12.15t-2.62-13.77V-650q0-12.77 8.62-21.38T480.38-680t21.38,8.62T510.38-650v157.85Z"/>
                 </svg>
                 <span>最近调用流水</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="recent-calls-badge">0 笔</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
-              <span class="tag-badge" id="recent-calls-badge">最新 12 笔</span>
             </div>
-            <div class="stream-table-wrap">
+            <div class="stream-table-wrap" id="body-conv-recent">
               <div class="stream-thead stream-thead-5">
-                <span>#</span>
+                <span class="stream-col-idx">#</span>
                 <span>模型名称</span>
                 <span style="text-align:right">Token</span>
                 <span style="text-align:right">TTFT</span>
@@ -394,184 +431,246 @@
             </div>
           </section>
 
+          <!-- Card 6: 当前会话工具分布与耗时（次要明细，默认折叠收起） -->
+          <section class="flat-card agy-card" data-card-id="conv-tools" data-default-collapsed="true">
+            <div class="card-head">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="false" aria-controls="conv-tools-list">
+                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M699.08-135.85l-252-253.23q-21.15,9.15-43.01,14.12T357.69-370q-95.83,0-162.92-67.08T127.69-600q0-31 7.88-59.27T158-713.08L301.69-570.15L387.54-656L245.39-798.92q25.54-14.54 53.46-22.81T357.69-830q95.83,0 162.92,67.08T587.69-600q0,25.31-4.77,47.15t-14.31,42.23l253.23,252q10.46,10.6 10.46,25.61t-10.38,25.39L749.3-134.99q-10.38,10.38-25.07,9.99t-25.15-10.85Zm25.54-60l36.62-36.62L494.85-498.85q16.85-20.77 24.85-47.27t8-53.88q0-66.54-47.54-117.77T359.84-768l86.69,86.69q10.85,10.85 10.85,25.31t-10.85,25.31L327-511.15q-10.85,10.85-25.31,10.85t-25.31-10.85l-86.69-86.69q0.15,77 51.77,122.43T357.69-430q26.26,0 52.51-7.81t48.03-24.42L724.62-195.84ZM472-486.46Z"/>
+                </svg>
+                <span>会话工具调用与耗时</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="conv-tools-count">0 种</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="card-body compact-list" id="conv-tools-list">
+              <div class="empty-box">暂无工具调用数据</div>
+            </div>
+          </section>
+
+          <!-- Card 7: 会话模型分布（次要汇总，默认折叠收起） -->
+          <section class="flat-card agy-card" data-card-id="conv-models" data-default-collapsed="true">
+            <div class="card-head">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="false" aria-controls="conv-models-list">
+                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M450-130V-350h60v80H830v60H510v80H450ZM130-210v-60H350v60H130ZM290-370v-80H130v-60H290v-80h60v220H290Zm160-80v-60H830v60H450ZM610-610V-830h60v80H830v60H670v80H610ZM130-690v-60H510v60H130Z"/>
+                </svg>
+                <span>会话模型消耗占比</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="conv-models-count">0 模型</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="card-body compact-list" id="conv-models-list">
+              <div class="empty-box">暂无模型调用数据</div>
+            </div>
+          </section>
+
         </div>
       </div>
 
       <!-- ==================== Tab 2: 额度配额 ==================== -->
-      <div id="tab-quota" class="view-panel" hidden>
+      <div id="tab-quota" class="view-panel" role="tabpanel" aria-labelledby="tab-btn-quota" hidden>
         <div class="scroll-body" data-native-scrollbar="true">
 
-          <!-- Card 1: 核心配额仪表盘 -->
-          <section class="flat-card agy-card">
+          <!-- 配额加载错误横幅 -->
+          <div id="quota-error-banner" class="state-banner error" role="alert" hidden>
+            <span id="quota-error-text" class="state-banner-text"></span>
+            <button type="button" class="mini-btn" id="btn-retry-quota">重试</button>
+          </div>
+
+          <!-- Card 1: 核心配额仪表盘（置顶默认展开） -->
+          <section class="flat-card agy-card" data-card-id="quota-core">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-quota-core">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M480-100.77Q350.23-136.16 265.12-253.54T180-516V-746.15L480-858.46L780-746.15V-516q0,145.08-85.11,262.46T480-100.77ZM480-164q104-33 172-132t68-220V-705L480-794.62L240-705v189q0,121 68,220T480-164Zm0-315.62Z"/>
                 </svg>
                 <span>核心配额余量</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="quota-plan-pill">--</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
-              <span class="tag-badge" id="quota-plan-pill">Pro</span>
             </div>
 
-            <div class="card-body">
+            <div class="card-body" id="body-quota-core">
               <div class="quota-hero">
-                <div id="quota-ring-box" class="ring-box"></div>
+                <div id="quota-ring-box" class="ring-box"><span class="ring-center-label">--</span></div>
                 <div class="quota-details">
                   <div class="quota-tag-line">
                     <span class="micro-badge">最短板配额池</span>
                   </div>
-                  <div id="quota-model-name" class="quota-title">全局模型配额</div>
-                  <div id="quota-sub" class="quota-desc">当前剩余 100%</div>
+                  <div id="quota-model-name" class="quota-title">等待配额数据...</div>
+                  <div id="quota-sub" class="quota-desc">当前剩余: --</div>
                   <div id="quota-reset" class="quota-reset">下次重置: --</div>
                 </div>
               </div>
             </div>
           </section>
 
-          <!-- Card 2: Magpie 风格 5h / 1week API 额度测算窗口 (每15分钟自动采样，无优惠标准 API 单价) -->
-          <section class="flat-card agy-card" id="quota-estimate-card">
+          <!-- Card 2: 配额池分组概览（从下方上提至第2位，一眼看清各池剩余比例） -->
+          <section class="flat-card agy-card" data-card-id="quota-pools">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="quota-pools-list">
+                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M530-600V-820H820v220H530ZM140-460V-820H430v360H140ZM530-140V-500H820v360H530Zm-390,0V-360H430v220H140Zm60-380H370V-760H200v240ZM590-200H760V-440H590v240Zm0-460H760V-760H590v100ZM200-200H370V-300H200v100ZM370-520ZM590-660Zm0,220ZM370-300Z"/>
+                </svg>
+                <span>配额池分组概览</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="quota-pools-count">--</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="card-body compact-list" id="quota-pools-list">
+              <div class="empty-box">正在加载配额池...</div>
+            </div>
+          </section>
+
+          <!-- Card 3: 5h / 1week API 额度测算窗口（操作按钮独立成工具条，标题不再被挤换行） -->
+          <section class="flat-card agy-card" id="quota-estimate-card" data-card-id="quota-estimate">
+            <div class="card-head">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-quota-estimate">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M422-232L629-480H469l29-227L313-440H452L422-232ZM343.08-102.31l40-277.69h-185L527.69-855.77h49.23L537.31-540h220l-365,437.69H343.08ZM471-470Z"/>
                 </svg>
-                <span>API 额度测算窗口 (5h / 1week)</span>
-              </div>
+                <span>5h / 1周 API 额度测算</span>
+              </button>
               <div class="head-right-group">
-                <button type="button" class="mini-btn" id="btn-quota-range" title="切换走势时间范围：本周期 / 近2天">本周期</button>
-                <button type="button" class="mini-btn" id="btn-quota-mode" title="切换进度条显示口径：已用 / 剩余">已用</button>
-                <button type="button" class="mini-btn" id="btn-quota-sample" title="立即执行一次配额与 API 用量采样">立即采样</button>
+                <span class="tag-badge" id="quota-est-summary-pill">15m 采样</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
-            <div class="card-body quota-estimate-wrap" id="quota-estimate-body">
-              <div class="empty-box">正在采集 15 分钟配额快照与 API 消费...</div>
+            <div class="card-body" id="body-quota-estimate">
+              <div class="card-toolbar">
+                <div class="toolbar-group">
+                  <button type="button" class="mini-btn" id="btn-quota-range" aria-pressed="false" title="切换走势时间范围：本周期 / 近2天">走势: 本周期</button>
+                  <button type="button" class="mini-btn" id="btn-quota-mode" aria-pressed="false" title="切换进度条显示口径：已用 / 剩余">口径: 已用</button>
+                </div>
+                <button type="button" class="mini-btn" id="btn-quota-sample" title="立即执行一次配额与 API 用量采样">立即采样</button>
+              </div>
+              <div class="quota-estimate-wrap" id="quota-estimate-body">
+                <div class="empty-box">正在采集 15 分钟配额快照与 API 消费...</div>
+              </div>
             </div>
             <div class="card-foot" id="quota-sample-foot">
               <span id="quota-sample-meta">按无优惠官方标准 API 单价测算 · 每 15 分钟自动采样</span>
             </div>
           </section>
 
-          <!-- Card 2.5: 后台安全审计监控 (language_server.log 增量持久化) -->
-          <section class="flat-card agy-card" id="audit-monitor-card">
+          <!-- Card 4: 各模型分项配额明细（次要明细，默认折叠收起） -->
+          <section class="flat-card agy-card" data-card-id="quota-models" data-default-collapsed="true">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="false" aria-controls="model-quotas-list">
+                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
+                  <path d="M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H787.69Q818-780 839-759t21,51.31v455.38Q860-222 839-201t-51.31,21H172.31Zm0-60H787.69q4.62,0 8.46-3.85t3.85-8.46V-640H160v387.69q0,4.62 3.85,8.46t8.46,3.85ZM300-294.23L258.23-336l103-104l-104-104L300-585.77L445.77-440L300-294.23ZM490-290v-60H710v60H490Z"/>
+                </svg>
+                <span>全部模型配额明细</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="model-quotas-count">--</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
+              </div>
+            </div>
+            <div class="card-body compact-list" id="model-quotas-list">
+              <div class="empty-box">正在加载模型配额...</div>
+            </div>
+          </section>
+
+          <!-- Card 5: 后台安全审计监控 (Sonar)（诊断面板后移并默认折叠，标题栏保留实时状态胶囊） -->
+          <section class="flat-card agy-card" id="audit-monitor-card" data-card-id="quota-audit" data-default-collapsed="true">
+            <div class="card-head">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="false" aria-controls="body-quota-audit">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M480-100.77Q350.23-136.16 265.12-253.54T180-516V-746.15L480-858.46L780-746.15V-516q0,145.08-85.11,262.46T480-100.77ZM480-164q104-33 172-132t68-220V-705L480-794.62L240-705v189q0,121 68,220T480-164Zm0-315.62Z"/>
                 </svg>
-                <span>后台安全审计监控 (Sonar)</span>
-              </div>
+                <span>后台安全审计 (Sonar)</span>
+              </button>
               <div class="head-right-group">
-                <button type="button" class="mini-btn active" id="btn-audit-range" title="切换统计时间窗：近24h / 近48h / 近7天 / 全部">近48h</button>
-                <button type="button" class="mini-btn" id="btn-audit-sync" title="立即增量同步 language_server.log 到本地 SQLite">立即同步</button>
+                <span class="tag-badge" id="audit-status-pill">检测中</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
-            <div class="card-body audit-monitor-wrap" id="audit-monitor-body">
-              <div class="empty-box">正在同步 language_server.log 审计事件...</div>
+            <div class="card-body" id="body-quota-audit">
+              <div class="card-toolbar">
+                <div class="toolbar-group">
+                  <button type="button" class="mini-btn active" id="btn-audit-range" title="切换统计时间窗：近24h / 近48h / 近7天 / 全部">范围: 近48h</button>
+                </div>
+                <button type="button" class="mini-btn" id="btn-audit-sync" title="立即增量同步 language_server.log 到本地 SQLite">立即同步</button>
+              </div>
+              <div class="audit-monitor-wrap" id="audit-monitor-body">
+                <div class="empty-box">正在同步 language_server.log 审计事件...</div>
+              </div>
             </div>
             <div class="card-foot" id="audit-monitor-foot">
               <span id="audit-monitor-meta">每 10 秒增量持久化 language_server.log 至本地数据库，防重启覆盖丢失</span>
             </div>
           </section>
 
-          <!-- Card 3: 配额池聚合概览 -->
-          <section class="flat-card agy-card">
+          <!-- Card 6: 账户身份、订阅计划与积分（合并原两张静态卡片并默认折叠收起） -->
+          <section class="flat-card agy-card" data-card-id="quota-account" data-default-collapsed="true">
             <div class="card-head">
-              <div class="card-head-title">
-                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <path d="M530-600V-820H820v220H530ZM140-460V-820H430v360H140ZM530-140V-500H820v360H530Zm-390,0V-360H430v220H140Zm60-380H370V-760H200v240ZM590-200H760V-440H590v240Zm0-460H760V-760H590v100ZM200-200H370V-300H200v100ZM370-520ZM590-660Zm0,220ZM370-300Z"/>
-                </svg>
-                <span>配额池分组概览</span>
-              </div>
-              <span class="tag-badge" id="quota-pools-count">0 池</span>
-            </div>
-            <div class="card-body compact-list" id="quota-pools-list">
-              <div class="empty-box">加载中...</div>
-            </div>
-          </section>
-
-          <!-- Card 3: 账户身份与订阅权益 -->
-          <section class="flat-card agy-card">
-            <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="false" aria-controls="body-quota-account">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M450-290h60V-520H450v230Zm52.92-307.75q9.38-9.29 9.38-23.02t-9.29-23.02T480-653.07t-23.02,9.29t-9.29,23.02t9.38,23.02T480-588.46t22.92-9.29ZM480.07-100q-78.84,0-148.2-29.92T211.18-211.13T129.93-331.76T100-479.93t29.92-148.2t81.21-120.68t120.63-81.25T479.93-860t148.2,29.92t120.68,81.21t81.25,120.63T860-480.07t-29.92,148.2T748.87-211.18T628.24-129.93T480.07-100ZM480-160q134,0 227-93t93-227T707-707T480-800T253-707T160-480t93,227t227,93Zm0-320Z"/>
                 </svg>
-                <span>账户身份与订阅计划</span>
+                <span>账户订阅与积分权益</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="account-tier-pill">--</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
-              <span class="tag-badge" id="account-tier-pill">Pro</span>
             </div>
 
-            <div class="card-body">
-              <div class="tile-grid-2">
+            <div class="card-body" id="body-quota-account">
+              <div class="plan-grid">
                 <div class="plan-tile">
-                  <span class="plan-tile-lbl">订阅计划 (Plan)</span>
-                  <div class="plan-tile-main">
-                    <strong id="plan-name-val">Pro</strong>
-                    <span class="code-pill" id="plan-tier-val">TEAMS_TIER_PRO</span>
+                  <div class="plan-tile-top">
+                    <span class="plan-tile-lbl">订阅计划 (Plan)</span>
+                    <span class="code-pill" id="plan-tier-val">--</span>
                   </div>
-                  <span class="plan-tile-sub" id="plan-desc-val">商业层级为 Pro</span>
+                  <div class="plan-tile-main">
+                    <strong id="plan-name-val">--</strong>
+                  </div>
+                  <span class="plan-tile-sub" id="plan-desc-val">等待账户数据</span>
                 </div>
 
                 <div class="plan-tile">
-                  <span class="plan-tile-lbl">用户权益 (User Tier)</span>
-                  <div class="plan-tile-main">
-                    <strong id="tier-name-val">Google AI Pro</strong>
-                    <span class="code-pill" id="tier-id-val">g1-pro-tier</span>
+                  <div class="plan-tile-top">
+                    <span class="plan-tile-lbl">用户权益 (User Tier)</span>
+                    <span class="code-pill" id="tier-id-val">--</span>
                   </div>
-                  <span class="plan-tile-sub" id="tier-desc-val">Google One AI 高级订阅</span>
+                  <div class="plan-tile-main">
+                    <strong id="tier-name-val">--</strong>
+                  </div>
+                  <span class="plan-tile-sub" id="tier-desc-val">等待权益数据</span>
                 </div>
               </div>
-            </div>
 
-            <div class="card-foot">
-              <span class="foot-item" id="user-email-val">--</span>
-              <span class="code-pill" id="token-limit-val">输入上限: 16k</span>
-            </div>
-          </section>
-
-          <!-- Card 4: 积分账户 (Credits) -->
-          <section class="flat-card agy-card">
-            <div class="card-head">
-              <div class="card-head-title">
-                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <path d="M860-707.69v455.38Q860-222 839-201t-51.31,21H172.31Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H787.69Q818-780 839-759t21,51.31ZM160-623.84H800v-83.85q0-4.62-3.85-8.46T787.69-720H172.31q-4.62,0-8.46,3.85T160-707.69v83.85Zm0,127.69v243.85q0,4.62 3.85,8.46t8.46,3.85H787.69q4.62,0 8.46-3.85t3.85-8.46V-496.16H160ZM160-240q0,0 0-3.46t0-8.85V-707.69q0-5.39 0-8.85t0-3.46t0,3.46t0,8.85v455.38q0,5.39 0,8.85t0,3.46Z"/>
-                </svg>
-                <span>积分账户 (Credits)</span>
-              </div>
-            </div>
-
-            <div class="card-body">
               <div class="split-counter-bar">
                 <div class="counter-item">
                   <div class="counter-meta">
-                    <span>Prompt Credits</span>
+                    <span>Prompt 积分</span>
                   </div>
                   <strong id="credit-prompt-val" class="counter-val">--</strong>
                 </div>
                 <div class="counter-divider"></div>
                 <div class="counter-item">
                   <div class="counter-meta">
-                    <span>Flow Credits</span>
+                    <span>Flow 积分</span>
                   </div>
                   <strong id="credit-flow-val" class="counter-val">--</strong>
                 </div>
               </div>
             </div>
-          </section>
 
-          <!-- Card 5: 各模型池配额明细 -->
-          <section class="flat-card agy-card">
-            <div class="card-head">
-              <div class="card-head-title">
-                <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
-                  <path d="M172.31-180Q142-180 121-201t-21-51.31V-707.69Q100-738 121-759t51.31-21H787.69Q818-780 839-759t21,51.31v455.38Q860-222 839-201t-51.31,21H172.31Zm0-60H787.69q4.62,0 8.46-3.85t3.85-8.46V-640H160v387.69q0,4.62 3.85,8.46t8.46,3.85ZM300-294.23L258.23-336l103-104l-104-104L300-585.77L445.77-440L300-294.23ZM490-290v-60H710v60H490Z"/>
-                </svg>
-                <span>全部模型配额明细</span>
-              </div>
-              <span class="tag-badge" id="model-quotas-count">0 项</span>
-            </div>
-            <div class="card-body compact-list" id="model-quotas-list">
-              <div class="empty-box">加载中...</div>
+            <div class="card-foot">
+              <span class="foot-item" id="user-email-val">--</span>
+              <span class="code-pill" id="token-limit-val">输入上限: --</span>
             </div>
           </section>
 
@@ -579,64 +678,71 @@
       </div>
 
       <!-- ==================== Tab 3: 全局统计 ==================== -->
-      <div id="tab-global" class="view-panel" hidden>
+      <div id="tab-global" class="view-panel" role="tabpanel" aria-labelledby="tab-btn-global" hidden>
         <div class="scroll-body" data-native-scrollbar="true">
 
+          <!-- 全局统计错误横幅 -->
+          <div id="global-error-banner" class="state-banner error" role="alert" hidden>
+            <span id="global-error-text" class="state-banner-text"></span>
+            <button type="button" class="mini-btn" id="btn-retry-global">重试</button>
+          </div>
+
           <!-- Card 1: 全局历史累计 -->
-          <section class="flat-card agy-card">
+          <section class="flat-card agy-card" data-card-id="global-totals">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-global-totals">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M100-140v-60H860v60H100Zm40-115.38V-500H240v244.61H140Zm193.08,0V-700h100v444.61h-100Zm193.46,0V-580h100v324.61h-100Zm193.46,0V-820H820v564.61H720Z"/>
                 </svg>
                 <span>本地全量历史累计</span>
-              </div>
+              </button>
               <div class="head-right-group">
                 <span class="tag-badge" id="global-date-pill">本地快照</span>
-                <button type="button" class="mini-btn" id="btn-scan-global" title="调用 collect.py 实时重扫本地全部历史数据库">
+                <button type="button" class="mini-btn" id="btn-scan-global" data-no-collapse title="调用 collect.py 实时重扫本地全部历史数据库">
                   全量扫描
                 </button>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
 
-            <div class="card-body">
-              <div class="tile-grid-2">
+            <div class="card-body" id="body-global-totals">
+              <div class="tile-grid-2 tile-grid-3-wide">
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="tile-lbl">API 请求总数</span>
                   </div>
-                  <div id="global-requests" class="tile-val">0</div>
+                  <div id="global-requests" class="tile-val">--</div>
                 </div>
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="tile-lbl">累计会话数</span>
                   </div>
-                  <div id="global-convs" class="tile-val">0</div>
+                  <div id="global-convs" class="tile-val">--</div>
                 </div>
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="tile-lbl">累计步骤 (Steps)</span>
                   </div>
-                  <div id="global-steps" class="tile-val">0</div>
+                  <div id="global-steps" class="tile-val">--</div>
                 </div>
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="tile-lbl">工具调用 (Tools)</span>
                   </div>
-                  <div id="global-tools" class="tile-val">0</div>
+                  <div id="global-tools" class="tile-val">--</div>
                 </div>
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="tile-lbl">深度思考步数</span>
-                    <span id="global-think-pct" class="tile-pct">0%</span>
+                    <span id="global-think-pct" class="tile-pct">--</span>
                   </div>
-                  <div id="global-thinking" class="tile-val">0</div>
+                  <div id="global-thinking" class="tile-val">--</div>
                 </div>
                 <div class="metric-tile">
                   <div class="tile-head">
                     <span class="tile-lbl">用户提问轮次</span>
                   </div>
-                  <div id="global-turns" class="tile-val">0</div>
+                  <div id="global-turns" class="tile-val">--</div>
                 </div>
               </div>
             </div>
@@ -649,22 +755,23 @@
           </section>
 
           <!-- Card 2: 活跃日请求趋势 (14日/30日切换) -->
-          <section class="flat-card agy-card">
+          <section class="flat-card agy-card" data-card-id="global-trend">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="body-global-trend">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M510-492.15V-650q0-12.75-8.63-21.37T479.99-680t-21.37,8.62T450-650v167.08q0,7.06 2.62,13.69T460.85-457l137,137q8.31,8.31 20.88,8.5T640-320t8.69-21.08T640-362.15l-130-130ZM480.07-100q-78.84,0-148.2-29.92T211.18-211.13T129.93-331.76T100-479.93t29.92-148.2t81.21-120.68t120.63-81.25T479.93-860t148.2,29.92t120.68,81.21t81.25,120.63T860-480.07t-29.92,148.2T748.87-211.18T628.24-129.93T480.07-100ZM480-480Zm0,320q133,0 226.5-93.5T800-480T706.5-706.5T480-800T253.5-706.5T160-480t93.5,226.5T480-160Z"/>
                 </svg>
                 <span>活跃日请求趋势</span>
-              </div>
+              </button>
               <div class="head-right-group">
                 <span class="tag-badge" id="chart-hover-pill">--</span>
-                <button type="button" class="mini-btn" id="btn-chart-range" title="切换 14 日 / 30 日视图">14日</button>
+                <button type="button" class="mini-btn" id="btn-chart-range" data-no-collapse aria-pressed="false" title="切换 14 日 / 30 日视图">14日</button>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
 
-            <div class="card-body">
-              <div id="chart-bars" class="chart-bars"></div>
+            <div class="card-body" id="body-global-trend">
+              <div id="chart-bars" class="chart-bars" role="group" aria-label="活跃日请求柱状图"></div>
               <div class="chart-axis">
                 <span id="chart-date-start">--</span>
                 <span id="chart-date-mid">--</span>
@@ -674,48 +781,57 @@
           </section>
 
           <!-- Card 3: 历史模型分布 -->
-          <section class="flat-card agy-card">
+          <section class="flat-card agy-card" data-card-id="global-models">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="global-models-list">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M450-130V-350h60v80H830v60H510v80H450ZM130-210v-60H350v60H130ZM290-370v-80H130v-60H290v-80h60v220H290Zm160-80v-60H830v60H450ZM610-610V-830h60v80H830v60H670v80H610ZM130-690v-60H510v60H130Z"/>
                 </svg>
                 <span>历史模型调用占比</span>
+              </button>
+              <div class="head-right-group">
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
             <div class="card-body compact-list" id="global-models-list">
-              <div class="empty-box">加载中...</div>
+              <div class="empty-box">正在加载历史模型分布...</div>
             </div>
           </section>
 
           <!-- Card 4: 高频工具 Top 10 -->
-          <section class="flat-card agy-card">
+          <section class="flat-card agy-card" data-card-id="global-tools" data-default-collapsed="true">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="false" aria-controls="global-tools-list">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M320-253.85L93.85-480L320-706.15l42.77,42.77l-184,184L362.15-296L320-253.85Zm320,0l-42.77-42.77l184-184L597.85-664L640-706.15L866.15-480L640-253.85Z"/>
                 </svg>
                 <span>高频工具调用 Top 10</span>
+              </button>
+              <div class="head-right-group">
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
             </div>
             <div class="card-body compact-list" id="global-tools-list">
-              <div class="empty-box">加载中...</div>
+              <div class="empty-box">正在加载工具统计...</div>
             </div>
           </section>
 
           <!-- Card 5: 近期会话排行 Top 10 -->
-          <section class="flat-card agy-card">
+          <section class="flat-card agy-card" data-card-id="global-convs">
             <div class="card-head">
-              <div class="card-head-title">
+              <button type="button" class="card-head-title card-head-toggle" data-collapse-trigger aria-expanded="true" aria-controls="global-convs-list">
                 <svg viewBox="0 -960 960 960" width="15" height="15" fill="currentColor" aria-hidden="true">
                   <path d="M100-118.46V-787.69Q100-818 121-839t51.31-21H787.69Q818-860 839-839t21,51.31v455.38Q860-302 839-281t-51.31,21H241.54L100-118.46ZM216-320H787.69q4.62,0 8.46-3.85t3.85-8.46V-787.69q0-4.62-3.85-8.46T787.69-800H172.31q-4.62,0-8.46,3.85T160-787.69v523.08L216-320Zm-56,0V-787.69q0-4.62 0-8.46t0-3.85t0,3.85t0,8.46v455.38q0,4.62 0,8.46t0,3.85Z"/>
                 </svg>
                 <span>近期会话明细 (点击查看详情)</span>
+              </button>
+              <div class="head-right-group">
+                <span class="tag-badge" id="global-top-convs-count">Top 10</span>
+                <span class="collapse-chevron" aria-hidden="true"></span>
               </div>
-              <span class="tag-badge" id="global-top-convs-count">Top 10</span>
             </div>
             <div class="card-body compact-list" id="global-convs-list">
-              <div class="empty-box">加载中...</div>
+              <div class="empty-box">正在加载历史会话...</div>
             </div>
           </section>
 
@@ -726,6 +842,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <script src="/app.js?v=14"></script>
+  <script src="/app.js?v=20"></script>
 </body>
 </html>
