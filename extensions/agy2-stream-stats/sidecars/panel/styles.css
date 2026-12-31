@@ -1390,6 +1390,8 @@ html[data-agy-contrast="high"] .state-banner {
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .err-badge {
@@ -1637,6 +1639,8 @@ html[data-agy-contrast="high"] .state-banner {
   font-family: var(--font-mono);
   font-size: 11.5px;
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .quota-meter-bar {

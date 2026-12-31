@@ -401,22 +401,43 @@ function fmtResetCountdown(isoStr) {
   return rel === '即将重置' ? `即将重置 (${timeStr})` : `下次重置: ${timeStr} (${rel})`;
 }
 
+function fmtExactPct(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '0';
+  const s = String(num);
+  if (!/[eE]/.test(s)) return s;
+  const neg = s.startsWith('-');
+  const [mant, expRaw] = (neg ? s.slice(1) : s).split(/[eE]/);
+  const exp = Number(expRaw);
+  const [intPart, fracPart = ''] = mant.split('.');
+  const digits = intPart + fracPart;
+  const decPos = intPart.length + exp;
+  if (decPos <= 0) {
+    return `${neg ? '-' : ''}0.${'0'.repeat(-decPos)}${digits}`;
+  }
+  if (decPos >= digits.length) {
+    return `${neg ? '-' : ''}${digits}${'0'.repeat(decPos - digits.length)}`;
+  }
+  return `${neg ? '-' : ''}${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
+}
+
 function makeRingSvg(pct) {
   const safePct = Math.min(100, Math.max(0, Number(pct) || 0));
+  const ringLabel = safePct > 0 && safePct < 10 ? Number(safePct.toFixed(1)) : Math.round(safePct);
   const r = 13;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - safePct / 100);
   const color =
     safePct < 10 ? 'var(--status-err)' : safePct < 25 ? 'var(--status-warn)' : 'var(--status-ok)';
   return `
-    <div class="relative rounded-full flex items-center justify-center" style="width:100%;height:100%">
+    <div class="relative rounded-full flex items-center justify-center" style="width:100%;height:100%" title="当前剩余 ${fmtExactPct(safePct)}%">
       <svg aria-hidden="true" viewBox="0 0 32 32" shape-rendering="geometricPrecision" style="width:100%;height:100%;transform:rotate(-90deg);display:block">
         <circle cx="16" cy="16" r="${r}" fill="transparent" stroke="currentColor" stroke-opacity="0.28" class="text-muted-foreground" stroke-width="3"/>
         <circle cx="16" cy="16" r="${r}" fill="transparent" stroke="${color}" stroke-width="3.8"
           stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"
           stroke-linecap="butt" style="transition:stroke-dashoffset .3s ease"/>
       </svg>
-      <span class="ring-center-label">${safePct}%</span>
+      <span class="ring-center-label">${ringLabel}%</span>
     </div>
   `;
 }
@@ -1766,11 +1787,7 @@ function renderQuotaEstimate(res) {
 
           const ls = w.estimate?.latestSample;
           const spanStr = ls ? `${fmtClockHm(ls.fromAt)}→${fmtClockHm(ls.toAt)}` : '';
-          const dPctStr = ls
-            ? ls.deltaUsedPct >= 1
-              ? ls.deltaUsedPct.toFixed(2)
-              : ls.deltaUsedPct.toFixed(3)
-            : '';
+          const dPctStr = ls ? fmtExactPct(ls.deltaUsedPct) : '';
 
           const latestBadge = ls
             ? `<span class="quota-src-badge precise" title="最近 1 段有效 Δ 采样时段">${escapeHtml(spanStr)}</span>`
@@ -1803,7 +1820,7 @@ function renderQuotaEstimate(res) {
             `;
 
           const meterTitle = ls
-            ? `仅使用最近 1 段采样 (${spanStr}): 本机消耗 ${fmtUsd(ls.deltaCostUsd)} / 掉额度 ${ls.deltaUsedPct}% (${ls.deltaCalls}次)`
+            ? `仅使用最近 1 段采样 (${spanStr}): 本机消耗 ${fmtUsd(ls.deltaCostUsd)} / 掉额度 ${dPctStr}% (${ls.deltaCalls}次)`
             : `${w.shortLabel || w.label}: 暂无最新单段 Δ 采样`;
 
           return `
@@ -1813,7 +1830,7 @@ function renderQuotaEstimate(res) {
                   <span>${escapeHtml(w.shortLabel || w.label)}</span>
                   ${latestBadge}
                 </span>
-                <span class="quota-meter-pct">${modeLabel} ${displayPct}%</span>
+                <span class="quota-meter-pct">${modeLabel} ${fmtExactPct(displayPct)}%</span>
               </div>
               <div class="quota-meter-bar">
                 <div class="${barCls}" style="width:${Math.min(100, Math.max(0, displayPct))}%"></div>
@@ -1935,7 +1952,7 @@ function renderQuotaEstimate(res) {
         .map((w) => {
           const dotColor = escapeHtml(colorMap[w.window] || colorMap.fallback);
           const val = quotaShowLeft ? w.left : w.used;
-          return `<span class="qc-leg-item"><span class="qc-leg-dot" style="background:${dotColor}"></span>${escapeHtml(w.shortLabel)} ${quotaShowLeft ? '余' : '用'} ${val}%</span>`;
+          return `<span class="qc-leg-item"><span class="qc-leg-dot" style="background:${dotColor}"></span>${escapeHtml(w.shortLabel)} ${quotaShowLeft ? '余' : '用'} ${fmtExactPct(val)}%</span>`;
         })
         .join('');
 
@@ -2065,7 +2082,7 @@ function applyQuotaPayload(res, { force = false, silentToast = false } = {}) {
     res.remainingFraction != null ? makeRingSvg(res.remainingFraction) : '<span class="ring-center-label">--</span>';
 
   $('quota-model-name').textContent = res.mostConstrainedModel || '全局模型配额';
-  $('quota-sub').textContent = res.remainingFraction != null ? `当前剩余: ${res.remainingFraction}%` : '当前剩余: --';
+  $('quota-sub').textContent = res.remainingFraction != null ? `当前剩余: ${fmtExactPct(res.remainingFraction)}%` : '当前剩余: --';
   $('quota-reset').textContent = fmtResetCountdown(res.resetTime);
 
   renderQuotaEstimate(res);
@@ -2098,7 +2115,7 @@ function applyQuotaPayload(res, { force = false, silentToast = false } = {}) {
         leftHtml: `<span class="inline-bar-name">${escapeHtml(pool.name)}</span>`,
         rightHtml: `
           <span class="sub-meta-tag">${pool.modelCount}模型 · ${escapeHtml(resetRel)}</span>
-          <span class="inline-bar-val${valCls}">${pct}%</span>
+          <span class="inline-bar-val${valCls}">${fmtExactPct(pct)}%</span>
         `,
       };
     },
@@ -2121,7 +2138,7 @@ function applyQuotaPayload(res, { force = false, silentToast = false } = {}) {
         leftHtml: `<span class="inline-bar-name" title="${escapeHtml(item.label)}">${escapeHtml(item.label)}</span>`,
         rightHtml: `
           <span class="sub-meta-tag">${escapeHtml(resetRel)}</span>
-          <span class="inline-bar-val${valCls}">${pct}%</span>
+          <span class="inline-bar-val${valCls}">${fmtExactPct(pct)}%</span>
         `,
       };
     },

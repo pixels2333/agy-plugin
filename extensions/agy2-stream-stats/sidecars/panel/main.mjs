@@ -412,11 +412,63 @@ function parseIsoMs(val) {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function toQuotaPercent(frac) {
+function normalizeDecimalStr(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '0';
+  const s = String(num);
+  if (!/[eE]/.test(s)) return s;
+  const neg = s.startsWith('-');
+  const [mant, expRaw] = (neg ? s.slice(1) : s).split(/[eE]/);
+  const exp = Number(expRaw);
+  const [intPart, fracPart = ''] = mant.split('.');
+  const digits = intPart + fracPart;
+  const decPos = intPart.length + exp;
+  if (decPos <= 0) {
+    return `${neg ? '-' : ''}0.${'0'.repeat(-decPos)}${digits}`;
+  }
+  if (decPos >= digits.length) {
+    return `${neg ? '-' : ''}${digits}${'0'.repeat(decPos - digits.length)}`;
+  }
+  return `${neg ? '-' : ''}${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
+}
+
+function fracToExactPercent(frac) {
   if (typeof frac !== 'number' || !Number.isFinite(frac)) return 100;
-  const pct = Math.min(100, Math.max(0, frac * 100));
-  if (pct > 0 && pct < 10) return Number(pct.toFixed(1));
-  return Math.round(pct);
+  if (frac <= 0) return 0;
+  if (frac >= 1) return 100;
+  const s = normalizeDecimalStr(frac);
+  const [intPart, fracPart = ''] = s.split('.');
+  const paddedFrac = (fracPart + '00').slice(0, Math.max(2, fracPart.length));
+  const scaled = `${intPart}${paddedFrac.slice(0, 2)}.${paddedFrac.slice(2)}`.replace(/^0+(?=\d)/, '');
+  const trimmed = scaled.replace(/\.?0+$/, '');
+  return Number(trimmed || '0');
+}
+
+function subtractExactDecimals(a, b) {
+  const sa = normalizeDecimalStr(a);
+  const sb = normalizeDecimalStr(b);
+  const parseParts = (s) => {
+    const neg = s.startsWith('-');
+    const [ip, fp = ''] = (neg ? s.slice(1) : s).split('.');
+    return { neg, ip, fp };
+  };
+  const pa = parseParts(sa);
+  const pb = parseParts(sb);
+  const scale = Math.max(pa.fp.length, pb.fp.length);
+  const toScaledBigInt = (p) => {
+    const raw = BigInt(`${p.ip}${p.fp.padEnd(scale, '0')}` || '0');
+    return p.neg ? -raw : raw;
+  };
+  const diff = toScaledBigInt(pa) - toScaledBigInt(pb);
+  if (diff === 0n) return 0;
+  const neg = diff < 0n;
+  const absStr = (neg ? -diff : diff).toString().padStart(scale + 1, '0');
+  const out = scale > 0 ? `${absStr.slice(0, -scale)}.${absStr.slice(-scale)}` : absStr;
+  return Number(`${neg ? '-' : ''}${out.replace(/\.?0+$/, '')}`);
+}
+
+function toQuotaPercent(frac) {
+  return fracToExactPercent(frac);
 }
 
 // ---------------------------------------------------------------------------
@@ -1142,7 +1194,7 @@ function appendQuotaPoint(bucketHist, pt) {
         intervals.push({
           fromAt: anchor.at,
           toAt: pt.at,
-          deltaUsedPct: Number(deltaLeft.toFixed(5)),
+          deltaUsedPct: subtractExactDecimals(anchor.left, pt.left),
           deltaCostUsd: hasCostDelta ? Number(Math.max(0, deltaCostUsd).toFixed(6)) : null,
           deltaNonCache,
           deltaTotal: Math.max(deltaNonCache, deltaTotal),
@@ -1230,7 +1282,7 @@ async function sampleQuotaWindows({ force = false, summaryData = null, accountEm
           if (b.disabled) continue;
           const bHist = bucketsHist[b.bucketId];
           const prev = bHist?.points?.[bHist.points.length - 1];
-          const left = Number(((b.remainingFraction ?? 1) * 100).toFixed(5));
+          const left = fracToExactPercent(b.remainingFraction ?? 1);
           const resetsAt = parseIsoMs(b.resetTime);
           if (!prev || isNewQuotaCycle(prev, { at: now, left, resetsAt }) || Math.abs(prev.left - left) >= 0.05) {
             shouldRecord = true;
@@ -1252,7 +1304,7 @@ async function sampleQuotaWindows({ force = false, summaryData = null, accountEm
           const spanMs = b.window === '5h' ? 5 * 3600 * 1000 : 7 * 24 * 3600 * 1000;
           const resetsAt = parseIsoMs(b.resetTime);
           const start = resetsAt ? resetsAt - spanMs : now;
-          const left = Number(((b.remainingFraction ?? 1) * 100).toFixed(5));
+          const left = fracToExactPercent(b.remainingFraction ?? 1);
           const usage = summarizeWindowUsage(events, poolKey, start, now);
 
           if (!bucketsHist[b.bucketId]) {
@@ -1369,10 +1421,10 @@ function computeWindowAnalytics(group, bucket, bHist, events, now) {
   const spanMs = bucket.window === '5h' ? 5 * 3600 * 1000 : 7 * 24 * 3600 * 1000;
   const resetsAt = parseIsoMs(bucket.resetTime);
   const start = resetsAt ? resetsAt - spanMs : now;
-  const leftRaw = Math.min(100, Math.max(0, (bucket.remainingFraction ?? 1) * 100));
-  const usedRaw = Math.max(0, 100 - leftRaw);
-  const left = leftRaw > 0 && leftRaw < 10 ? Number(leftRaw.toFixed(2)) : Number(leftRaw.toFixed(1));
-  const used = usedRaw > 0 && usedRaw < 10 ? Number(usedRaw.toFixed(2)) : Number(usedRaw.toFixed(1));
+  const leftRaw = fracToExactPercent(bucket.remainingFraction ?? 1);
+  const usedRaw = Math.max(0, subtractExactDecimals(100, leftRaw));
+  const left = leftRaw;
+  const used = usedRaw;
 
   // Magpie Pace 计算: used - even
   let pace = null;
